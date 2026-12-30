@@ -699,4 +699,94 @@ describe('G1 regenerate, edit-resend, and conversation branching UI', () => {
     expect(chat.stoppedTurns).toEqual([])
     expect(chat.messages.find((m) => m.messageId === 'a1')?.superseded).toBe(true)
   })
+
+  it('MessageReactionBar teleports mobile More sheet to document.body and emits branch on click', async () => {
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 639px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+
+    const w = mount(MessageReactionBar, {
+      props: { canBranch: true, canDelete: true },
+      attachTo: document.body,
+    })
+    try {
+      await w.get('[data-more-actions]').trigger('click')
+      await flush()
+
+      // Sheet must render under document.body (outside wrapper) so it clears the composer stacking context.
+      expect(w.find('[role="menu"]').exists()).toBe(false)
+      const teleportedMenu = document.body.querySelector('[role="menu"]')
+      expect(teleportedMenu).not.toBeNull()
+
+      const branchBtn = teleportedMenu!.querySelector<HTMLButtonElement>('[data-branch-message]')
+      expect(branchBtn).not.toBeNull()
+      branchBtn!.click()
+      await flush()
+
+      expect(w.emitted('branch')).toEqual([[]])
+    } finally {
+      w.unmount()
+      window.matchMedia = origMatchMedia
+    }
+  })
+
+  it('Conversation preserves focusedMessageId while loadingThread is true and scrolls target into view after load', async () => {
+    vi.useFakeTimers()
+    stubApi({ 'GET /api/threads/t1/remembered': { status: 200, body: [] } })
+    const scrollIntoViewSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy
+
+    const chat = useChat()
+    chat.rooms = [{ id: 'r1', kind: 'Shared', name: 'General', people: ['p1'], agents: ['jules'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null }]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.loadingThread = true
+    chat.setFocusedMessageId('m-target')
+
+    const w = mount(Conversation, {
+      global: { plugins: [queryPlugin(seededQueryClient())] },
+      attachTo: document.body,
+    })
+    try {
+      const scrollerEl = w.get('.overflow-y-auto').element as HTMLElement
+      Object.defineProperty(scrollerEl, 'scrollHeight', { value: 1800, configurable: true })
+      Object.defineProperty(scrollerEl, 'clientHeight', { value: 400, configurable: true })
+      const scrollToSpy = vi.fn()
+      scrollerEl.scrollTo = scrollToSpy
+
+      await flush()
+      // Even after 2s while still loading, focusedMessageId must not expire.
+      vi.advanceTimersByTime(2500)
+      await flush()
+      expect(chat.focusedMessageId).toBe('m-target')
+
+      // Load completes with the target message present: must NOT snap to bottom, must scrollIntoView target.
+      chat.messages = [
+        makeMsg({ messageId: 'm-target', text: 'Parent source message' }),
+        makeMsg({ messageId: 'm-later', text: 'Later message' }),
+      ]
+      chat.loadingThread = false
+      await flush()
+      await flush()
+
+      expect(scrollToSpy).not.toHaveBeenCalled()
+      expect(scrollIntoViewSpy).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
+
+      vi.advanceTimersByTime(2000)
+      await flush()
+      expect(chat.focusedMessageId).toBeNull()
+    } finally {
+      w.unmount()
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
 })

@@ -541,6 +541,7 @@ const targetMessageId = computed(() => {
 })
 
 function hasPendingTarget() {
+  if (chat.focusedMessageId) return true
   const messageId = targetMessageId.value
   if (!messageId) return false
   return handledTargetKey !== `${chat.currentThreadId ?? ''}:${messageId}`
@@ -583,25 +584,29 @@ watch(
 )
 
 watch(
-  [() => chat.focusedMessageId, () => chat.currentThreadId, () => chat.messages],
-  async ([messageId]) => {
-    if (!messageId) return
+  [() => chat.focusedMessageId, () => chat.currentThreadId, () => chat.loadingThread, () => chat.messages],
+  async ([messageId, , loading]) => {
+    if (!messageId || loading) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    onWatcherCleanup(() => {
+      if (timer) clearTimeout(timer)
+    })
     const attemptOwner = chat.messages.find((m) => m.attempts?.some((a) => a.messageId === messageId))
     if (attemptOwner?.attempts && attemptOwner.attempts.length > 1) {
       chat.setSelectedAttempt(attemptSlotKey(attemptOwner), messageId)
     }
-    const timer = setTimeout(() => {
-      if (chat.focusedMessageId === messageId) chat.setFocusedMessageId(null)
-    }, 2000)
-    onWatcherCleanup(() => clearTimeout(timer))
     await nextTick()
-    if (chat.focusedMessageId !== messageId) return
+    if (chat.focusedMessageId !== messageId || chat.loadingThread) return
     const escaped =
       typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
         ? CSS.escape(messageId)
         : messageId.replace(/"/g, '\\"')
     const el = scroller.value?.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)
-    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    if (!el) return
+    el.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    timer = setTimeout(() => {
+      if (chat.focusedMessageId === messageId) chat.setFocusedMessageId(null)
+    }, 2000)
   },
   { immediate: true },
 )
