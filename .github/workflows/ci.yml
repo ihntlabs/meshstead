@@ -42,6 +42,19 @@ jobs:
       - name: Verify Wolverine codegen
         run: dotnet run --project src/Meshstead.Web -- codegen test
 
+      - name: Run QuickstartComposeTests
+        run: dotnet test --project tests/Meshstead.Sandbox.MicroVm.Tests/Meshstead.Sandbox.MicroVm.Tests.csproj --configuration Release --no-build -- --filter-class "*QuickstartComposeTests"
+
+      - name: Run deploy shell tests
+        run: |
+          bash tests/deploy/backup_retention_test.sh
+          bash tests/deploy/quickstart_backup_test.sh
+          bash tests/deploy/keys_test.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -x deploy/backup.sh deploy/env-file.sh \
+              tests/deploy/backup_retention_test.sh tests/deploy/quickstart_backup_test.sh tests/deploy/keys_test.sh
+          fi
+
   web-auth-guards:
     name: Authorization & Wire Surface (.NET)
     runs-on: ubuntu-latest
