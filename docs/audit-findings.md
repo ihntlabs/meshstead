@@ -1,6 +1,6 @@
 # Audit Findings & Hardening Tracker
 
-Last updated: `2026-12-29`
+Last updated: `2026-12-30`
 
 This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
 
@@ -13,7 +13,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 12 | 0 | 12 |
 | Deletion Management (`D1`-`D12`) | 13 | 0 | 13 |
-| Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
+| Product & Industry Gaps (`G1`-`G12`) | 1 | 11 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #454 / #455:** Org migration to `ihntlabs/meshstead`, `ubuntu-latest` CI runners.
@@ -151,7 +151,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 
 ## 6. Product & Industry Gaps (`G1`-`G12`)
 
-- [ ] **G1:** Regenerate, resend-from-edit, and conversation branching.
+- [x] **G1:** Regenerate, resend-from-edit, and conversation branching (branch `feat/g1-regenerate-branching`, pending PR): linked child branches extending `M-S4` (`POST /api/threads/{threadId}/branch`, allowed from any thread including main channel threads) with pre-lock Wall-1-checked history cloning (capped at 200 verbatim messages + audience/off-record-safe `ThreadContinuedFrom` summary), isolated per-branch `ChatAttachment` blob clones with orphan-folder sweep (`DeleteOrphanThreadBlobs`), in-place tail regenerate (`POST /api/threads/{threadId}/turns/{turnId}/regenerate`) with `< 1 / 2 >` attempt cycling (`MessageAttemptBar.vue`), `SupersededTurns` prompt/compaction/export exclusion, `FallbackReplies` pagination safety, sticky `Escalated` and explicit `ReasoningEffort` preservation, `TurnStatus.Skipped` chain probing, live `StoppedTurnStrip.vue`, and `Save & resend` (`POST /api/threads/{threadId}/messages/{messageId}/resend`) with D2-masked `EditResend` retirement on tail edits and linked child branching on mid-thread edits. *Scope notes:* (a) branching copies conversation history only (workspace files/checkpoints stay on the parent thread, and copied agent replies carry `TurnId: null` so parent-only `TurnPart`s and Regenerate/Escalate actions stay scoped to the parent); (b) `ReadByIdsAsync`/`ExistingMessageIdsAsync` exclude superseded replies, retiring both `LearnedMemory` citations and `SkillStore` evidence tied to superseded attempts; (c) unstarted non-waiting job turns remain `TurnStatus.Queued` in `RunTurnHandler.LeaveTheLineAsync` for `JobRuns`, while `ThreadBrancher.LivePendingAgentsAsync` ignores stale unstarted job turns after 1 minute; (d) `DeleteMessage` group retirement scopes to `AuthorKind.Agent` attempts answering the same trigger.
 - [ ] **G2:** Optional hard spend caps (current caps alert only).
 - [ ] **G3:** Supported backup script path for the default quickstart install.
 - [ ] **G4:** Chat import from other products (e.g. ChatGPT export).
