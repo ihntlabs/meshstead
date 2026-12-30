@@ -52,6 +52,8 @@ internal static class ThreadBrancher
     public const string ConversationChangedRefusal = "The conversation changed while branching. Try again.";
     public const string ActiveTurnRefusal = "Wait for the current turn to finish or stop it first.";
 
+    public static readonly TimeSpan StaleJobPendingCutoff = TimeSpan.FromMinutes(1);
+
     public static async Task<bool> IsInFlightAsync(
         ConversationThread thread,
         IQuerySession session,
@@ -59,6 +61,7 @@ internal static class ThreadBrancher
         TimeProvider clock,
         CancellationToken ct)
     {
+        var now = clock.GetUtcNow();
         var activeTurnExpired = false;
         if (thread.ActiveTurn is { } activeId)
         {
@@ -69,9 +72,69 @@ internal static class ThreadBrancher
             var activeRecord = await recordRead;
             var activeLease = await leaseRead;
             activeTurnExpired = activeRecord is null
-                || (TurnLease.End(activeRecord, turnSettings, activeLease) is { } end && end <= clock.GetUtcNow());
+                || (TurnLease.End(activeRecord, turnSettings, activeLease) is { } end && end <= now);
         }
-        return thread.HasInFlightTurn(activeTurnExpired);
+
+        if ((thread.ActiveTurn is not null && !activeTurnExpired)
+            || thread.ParkedTurns.Count > 0
+            || thread.PendingApprovals.Count > 0
+            || thread.Waiting.Count > 0)
+        {
+            return true;
+        }
+
+        if (thread.PendingTurns.Count == 0 && thread.PendingRequiredTurns.Count == 0)
+            return false;
+
+        var livePending = await LivePendingAgentsAsync(thread, session, now, ct);
+        return livePending.Count > 0;
+    }
+
+    /// <summary>
+    /// Returns agents with a live queued entry in <see cref="ConversationThread.PendingTurns"/> or
+    /// <see cref="ConversationThread.PendingRequiredTurns"/>, ignoring missing/non-queued records and stale unstarted
+    /// <see cref="AuthorKind.Job"/> turns (intentionally left <see cref="TurnStatus.Queued"/> for <c>JobRuns</c>).
+    /// Never applies an age cutoff to non-job triggers because in-place edit-and-resend reuses <see cref="MessagePosted.At"/>.
+    /// </summary>
+    public static async Task<HashSet<string>> LivePendingAgentsAsync(
+        ConversationThread thread,
+        IQuerySession session,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        if (thread.PendingTurns.Count == 0 && thread.PendingRequiredTurns.Count == 0)
+            return live;
+
+        var pendingEntries = new Dictionary<Guid, string>(thread.PendingTurns);
+        foreach (var (turnId, agent) in thread.PendingRequiredTurns)
+            pendingEntries.TryAdd(turnId, agent);
+
+        var pendingRecords = (await session.LoadManyAsync<TurnRecord>(ct, pendingEntries.Keys))
+            .ToDictionary(t => t.Id);
+        var triggerIds = pendingRecords.Values
+            .Where(t => t.Status == TurnStatus.Queued)
+            .Select(t => t.TriggerMessageId)
+            .Distinct()
+            .ToArray();
+        var triggers = triggerIds.Length > 0
+            ? (await session.LoadManyAsync<MessageRecord>(ct, triggerIds)).ToDictionary(m => m.Id)
+            : new Dictionary<Guid, MessageRecord>();
+
+        foreach (var (turnId, agent) in pendingEntries)
+        {
+            if (!pendingRecords.TryGetValue(turnId, out var turn) || turn.Status != TurnStatus.Queued)
+                continue;
+            if (triggers.TryGetValue(turn.TriggerMessageId, out var trigger)
+                && trigger.AuthorKind == AuthorKind.Job
+                && trigger.At + StaleJobPendingCutoff <= now)
+            {
+                continue;
+            }
+            live.Add(agent);
+        }
+
+        return live;
     }
 
     public static async Task AbortPlanAsync(BranchPlan? plan, IArtifactFileStore files)

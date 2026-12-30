@@ -187,9 +187,8 @@ public static class ReadMessagesEndpoint
         TimeProvider clock,
         CancellationToken ct)
     {
-        var agents = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var agent in thread.PendingTurns.Values) agents.Add(agent);
-        foreach (var agent in thread.PendingRequiredTurns.Values) agents.Add(agent);
+        var now = clock.GetUtcNow();
+        var agents = await ThreadBrancher.LivePendingAgentsAsync(thread, session, now, ct);
         foreach (var agent in thread.ParkedTurns.Values) agents.Add(agent);
         foreach (var approval in thread.PendingApprovals.Values) agents.Add(approval.Agent);
         foreach (var waiting in thread.Waiting) agents.Add(waiting.Agent);
@@ -203,7 +202,7 @@ public static class ReadMessagesEndpoint
             var activeRecord = await recordRead;
             var activeLease = await leaseRead;
             var expired = activeRecord is null
-                || (TurnLease.End(activeRecord, turnSettings, activeLease) is { } end && end <= clock.GetUtcNow());
+                || (TurnLease.End(activeRecord, turnSettings, activeLease) is { } end && end <= now);
             if (!expired)
                 agents.Add(thread.ActiveAgent);
         }
