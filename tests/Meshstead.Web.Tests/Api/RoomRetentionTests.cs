@@ -508,13 +508,14 @@ public class RoomRetentionTests(MeshsteadFixture f) : IAsyncLifetime
                 new MessageEdited(oldMsgId, mainThreadId, org.Shared, org.OrgId, "OldSecretEditedText", oldAt.AddMinutes(1)),
                 new TurnStarted(oldTurnId, org.Owner, "jules", oldMsgId, TurnMode.Required, oldAt.AddMinutes(2), Audience: [org.Owner, org.Member]),
                 new TurnSteered(oldTurnId, org.Owner, "SteerSecretNote", oldAt.AddMinutes(2)),
-                new TurnChecklistUpdated(oldTurnId, "jules", [new ChecklistItem("c1", "ChecklistSecretItem")], oldAt.AddMinutes(2)),
+                new TurnChecklistUpdated(oldTurnId, "jules", [new ChecklistItem("c1", "ChecklistSecretItem")], oldAt.AddMinutes(2), Audience: [org.Owner, org.Member]),
                 new TurnStepRetried(oldTurnId, 1, 1, "RetrySecretReason", oldAt.AddMinutes(2)),
                 new TurnStepDecided(oldTurnId, 1, oldMsgId, "jules", "StepSecretText", [new RequestedCall("call-1", "shell", "{\"cmd\":\"ToolArgSecret\"}")], new TokenUsage("openai", "gpt-5", 100, 50, 10), oldAt.AddMinutes(3), UnpostedText: "UnpostedSecret", Reasoning: "ReasoningSecret", AdvisorGuidance: "AdvisorSecretGuidance", OrgId: org.OrgId, PersonId: org.Owner),
                 new ToolCallCompleted(oldTurnId, 1, "call-1", ToolOutcome.Succeeded, "ToolOutputSecret", roomScope, false, oldAt.AddMinutes(3), Images: [new StepImageRef(oldStepImgId, "step.png", "image/png")]),
                 new TurnPartAdded(oldTurnId, 1, oldMcpBlobId, TurnPartKinds.McpApp, 1, "call-1", "PartSummarySecret", mcpDataJson, roomScope, oldAt.AddMinutes(3)),
                 new TurnPartAdded(oldTurnId, 1, oldChatArtifactId, TurnPartKinds.File, 1, "call-1", "ChatArtifactSecret", new FilePartData(oldChatArtifactId, "secret.txt", "text/plain", 20, new string('a', 64), FileDisplay.Text, false, FileProvenance.Workspace()).ToJson(), roomScope, oldAt.AddMinutes(3)),
-                new ApprovalRequested(oldTurnId, 1, "call-ap", "jules", "shell", "{\"arg\":\"ApprovalArgSecret\"}", org.Owner, "ApprovalTargetSecret", [org.Owner], "ApprovalReasonSecret", oldAt.AddMinutes(10), oldAt.AddMinutes(3), StandingLabel: "StandingSecret", TurnLabel: "TurnLabelSecret"),
+                new ApprovalRequested(oldTurnId, 1, "call-ap", "jules", "shell", "{\"arg\":\"ApprovalArgSecret\"}", org.Owner, "ApprovalTargetSecret", [org.Owner], "ApprovalReasonSecret", oldAt.AddMinutes(10), oldAt.AddMinutes(3), TurnKey: "tk-1", StandingLabel: "StandingSecret", TurnLabel: "TurnLabelSecret"),
+                new ApprovalDecided(oldTurnId, 1, "call-ap", true, org.Owner, null, "granted", oldAt.AddMinutes(3), Mode: ApprovalModes.Turn, AllowTool: "shell", AllowTarget: "room:target", AllowKey: "tk-1"),
                 new TurnFailed(oldTurnId, "TurnFailedSecretReason"),
                 new ThreadCompacted(oldSummaryId, mainThreadId, org.Shared, org.OrgId, oldTurnId, "jules", [org.Owner, org.Member], 6, "CompactedSecretSummary", new TokenUsage("openai", "gpt-5", 40, 20, 0), oldAt.AddMinutes(4)),
                 // Slow turn: expired trigger, but in-window reply message -> turn steps/artifacts MUST survive.
@@ -621,6 +622,7 @@ public class RoomRetentionTests(MeshsteadFixture f) : IAsyncLifetime
             (await q.Query<ToolRun>().CountAsync(x => x.Id == ToolRun.IdFor(oldTurnId, "call-1"))).ShouldBe(0);
             (await q.Query<Artifact>().CountAsync(x => x.Id == ToolRun.IdFor(oldTurnId, "call-1"))).ShouldBe(0);
             (await q.Query<LearnedMemory>().CountAsync(x => x.Id == oldLearnedId)).ShouldBe(0);
+            (await q.Query<ForgottenSource>().CountAsync(x => x.ThreadId == mainThreadId && x.MessageId == oldMsgId)).ShouldBe(0);
             (await q.Query<ChannelMessageLink>().CountAsync(x => x.ThreadId == mainThreadId)).ShouldBe(0);
             (await q.Query<ChannelApprovalAction>().CountAsync(x => x.ThreadId == mainThreadId)).ShouldBe(0);
             (await q.Query<EgressApprovalRequest>().CountAsync(x => x.ThreadId == mainThreadId)).ShouldBe(0);
@@ -634,6 +636,10 @@ public class RoomRetentionTests(MeshsteadFixture f) : IAsyncLifetime
             scrubbedTurn.Checklist.ShouldBeEmpty();
             scrubbedTurn.PassReason.ShouldBeNull();
             scrubbedTurn.OpenCalls.ShouldBeEmpty();
+            scrubbedTurn.Allowances.ShouldBeEmpty();
+
+            var liveThread = (await q.LoadAsync<ConversationThread>(mainThreadId)).ShouldNotBeNull();
+            liveThread.ActiveChecklists.ShouldNotContainKey("jules");
         }
 
         // Full Marten projection rebuilds never resurrect deleted rows and preserve ProviderCallRecord totals.
@@ -660,6 +666,9 @@ public class RoomRetentionTests(MeshsteadFixture f) : IAsyncLifetime
             rebuiltTurn.SteeringNotes.ShouldAllBe(n => string.IsNullOrEmpty(n.Text));
             rebuiltTurn.LastAdvisorGuidance.ShouldBeNull();
             rebuiltTurn.Checklist.ShouldBeEmpty();
+
+            var rebuiltThread = (await q.LoadAsync<ConversationThread>(mainThreadId)).ShouldNotBeNull();
+            rebuiltThread.ActiveChecklists.ShouldNotContainKey("jules");
 
             var totalTokensAfter = (await q.Query<ProviderCallRecord>().Where(p => p.OrgId == org.OrgId).ToListAsync()).Sum(p => (p.InputTokens ?? 0) + (p.OutputTokens ?? 0));
             totalTokensAfter.ShouldBe(totalTokensBefore);
@@ -740,6 +749,80 @@ public class RoomRetentionTests(MeshsteadFixture f) : IAsyncLifetime
         var blockedTracked = await f.Host.TrackActivity().Timeout(Wait)
             .InvokeMessageAndWaitAsync(new SweepRoomChatRetention(org.Shared, occurrence));
         blockedTracked.Sent.MessagesOf<SweepRoomChatRetention>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task settled_last_queued_does_not_freeze_mode_b_and_head_metadata_resets_to_surviving_or_null()
+    {
+        var org = await SetupOrgAsync();
+        var occurrence = DateTimeOffset.UtcNow;
+        var oldAt = occurrence - TimeSpan.FromDays(60);
+        var roomScope = Scope.Room(new RoomId(org.Shared)).ToString();
+        var mainThreadId = Room.MainThreadIdFor(org.Shared);
+        var msg1Id = Guid.NewGuid();
+        var msg2Id = Guid.NewGuid();
+        var settledTurnId = Guid.NewGuid();
+        var settledTurn2Id = Guid.NewGuid();
+        var freshMsgId = Guid.NewGuid();
+        var freshAt = occurrence - TimeSpan.FromDays(1);
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var room = (await s.LoadAsync<Room>(org.Shared))!;
+            room.ChatRetentionDays = 30;
+            room.MainThreadId = mainThreadId;
+            s.Store(room);
+
+            // Populate LastQueued via TurnQueued then settle the turns (LastQueued is never cleared on TurnCompleted).
+            s.Events.StartStream<ConversationThread>(mainThreadId,
+                new ThreadStarted(mainThreadId, org.Shared, org.OrgId, "Main", org.Owner),
+                new MessagePosted(msg1Id, mainThreadId, org.Shared, org.OrgId, AuthorKind.Person, org.Owner.ToString(), "Old queued 1", roomScope, oldAt, null),
+                new TurnQueued(settledTurnId, "jules", msg1Id, TurnMode.Required),
+                new TurnStarted(settledTurnId, org.Owner, "jules", msg1Id, TurnMode.Required, oldAt),
+                new TurnCompleted(settledTurnId),
+                new MessagePosted(msg2Id, mainThreadId, org.Shared, org.OrgId, AuthorKind.Person, org.Owner.ToString(), "Old queued 2", roomScope, oldAt.AddMinutes(5), null),
+                new TurnQueued(settledTurn2Id, "jules", msg2Id, TurnMode.Required),
+                new TurnStarted(settledTurn2Id, org.Owner, "jules", msg2Id, TurnMode.Required, oldAt.AddMinutes(5)),
+                new TurnCompleted(settledTurn2Id));
+            await s.SaveChangesAsync();
+        }
+        await BackdateThreadsAsync(oldAt, mainThreadId);
+
+        // Pass 1: all messages are old (and LastQueued still points to msg2Id!). Must prune both and reset head to null.
+        await f.Host.TrackActivity().Timeout(Wait)
+            .InvokeMessageAndWaitAsync(new SweepRoomChatRetention(org.Shared, occurrence));
+
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<MessageRecord>(msg1Id)).ShouldBeNull();
+            (await q.LoadAsync<MessageRecord>(msg2Id)).ShouldBeNull();
+            var thread = (await q.LoadAsync<ConversationThread>(mainThreadId)).ShouldNotBeNull();
+            thread.LastMessageId.ShouldBeNull();
+            thread.LastMessageAt.ShouldBeNull();
+        }
+
+        // Pass 2: insert a fresh message followed by an expired-timestamp message (so LastMessageId points to the expired one).
+        var oldTailId = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var stream = await s.Events.FetchForExclusiveWriting<ConversationThread>(mainThreadId);
+            stream.AppendOne(new MessagePosted(freshMsgId, mainThreadId, org.Shared, org.OrgId, AuthorKind.Person, org.Owner.ToString(), "Surviving fresh", roomScope, freshAt, null));
+            stream.AppendOne(new MessagePosted(oldTailId, mainThreadId, org.Shared, org.OrgId, AuthorKind.Person, org.Owner.ToString(), "Old tail", roomScope, oldAt.AddMinutes(10), null));
+            await s.SaveChangesAsync();
+        }
+
+        await f.Host.TrackActivity().Timeout(Wait)
+            .InvokeMessageAndWaitAsync(new SweepRoomChatRetention(org.Shared, occurrence));
+
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<MessageRecord>(oldTailId)).ShouldBeNull();
+            (await q.LoadAsync<MessageRecord>(freshMsgId)).ShouldNotBeNull();
+            var thread = (await q.LoadAsync<ConversationThread>(mainThreadId)).ShouldNotBeNull();
+            thread.LastMessageId.ShouldBe(freshMsgId);
+            thread.LastMessageAt.ShouldNotBeNull();
+            Math.Abs((thread.LastMessageAt.Value - freshAt).TotalSeconds).ShouldBeLessThan(1);
+        }
     }
 
     [Fact]

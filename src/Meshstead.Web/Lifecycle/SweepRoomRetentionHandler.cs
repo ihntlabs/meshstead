@@ -226,6 +226,12 @@ public static class SweepRoomChatRetentionHandler
             {
                 session.DeleteWhere<ChatAttachment>(a => a.ThreadId == threadId && a.MessageId != null && a.MessageId.Value.IsOneOf(expiredMessageIds));
                 session.DeleteWhere<Meshstead.Delivery.Delivery>(d => d.ThreadId == threadId && d.MessageId != null && d.MessageId.Value.IsOneOf(expiredMessageIds));
+
+                if (locked.LastMessageId is { } lastId && expiredMessageIds.Contains(lastId))
+                {
+                    var latest = await MartenConversationReader.LatestSurvivingMessageAsync(session, threadId, expiredMessageIds, ct);
+                    stream.AppendOne(new ThreadRetentionHeadReset(latest.MessageId, latest.At));
+                }
             }
 
             session.DeleteWhere<ChannelMessageLink>(l => l.ThreadId == threadId && l.CreatedAt <= cutoff);
@@ -243,7 +249,43 @@ public static class SweepRoomChatRetentionHandler
                     turn.Checklist.Clear();
                     turn.PassReason = null;
                     turn.OpenCalls.Clear();
+                    turn.Allowances = [];
                     session.Store(turn);
+                }
+
+                if (locked.ActiveChecklists.Count > 0)
+                {
+                    var expiredTurnByAgent = new Dictionary<string, Guid>(StringComparer.Ordinal);
+                    foreach (var turn in turns)
+                    {
+                        if (!string.IsNullOrEmpty(turn.Agent) && !expiredTurnByAgent.ContainsKey(turn.Agent))
+                            expiredTurnByAgent[turn.Agent] = turn.Id;
+                    }
+
+                    var candidateAgents = locked.ActiveChecklists.Keys
+                        .Where(expiredTurnByAgent.ContainsKey)
+                        .ToList();
+                    if (candidateAgents.Count > 0)
+                    {
+                        var candidateAgentArray = candidateAgents.ToArray();
+                        var remainingTurns = await session.Query<TurnRecord>()
+                            .Where(t => t.ThreadId == threadId
+                                && t.Agent.IsOneOf(candidateAgentArray)
+                                && !t.Id.IsOneOf(expiredTurnIds))
+                            .ToListAsync(ct);
+
+                        var agentsToKeep = remainingTurns
+                            .Where(t => t.Checklist.Count > 0
+                                || t.Status is TurnStatus.Queued or TurnStatus.Started or TurnStatus.AwaitingApproval)
+                            .Select(t => t.Agent)
+                            .ToHashSet(StringComparer.Ordinal);
+
+                        foreach (var agent in candidateAgents)
+                        {
+                            if (!agentsToKeep.Contains(agent))
+                                stream.AppendOne(new TurnChecklistUpdated(expiredTurnByAgent[agent], agent, [], now, null));
+                        }
+                    }
                 }
 
                 chatArtifactIds = await ChatArtifactStore.ListIdsForTurnsAsync(session, threadId, expiredTurnIds, ct);
