@@ -8,7 +8,7 @@ using Wolverine.Http;
 namespace Meshstead.Web.Lifecycle;
 
 /// <summary>One line of a room's notices, ids read as names: a person no longer in the org reads "Someone".</summary>
-public sealed record RoomNoticeView(DateTimeOffset At, RoomEventKind Kind, string ActorName, string? SubjectName);
+public sealed record RoomNoticeView(DateTimeOffset At, RoomEventKind Kind, string ActorName, string? SubjectName, int? RetentionDays = null);
 
 public static class ListRoomNoticesEndpoint
 {
@@ -32,6 +32,6 @@ public static class ListRoomNoticesEndpoint
             .OrderByDescending(n => n.At)
             .Take(50)
             .ToListAsync(ct);
-        return notices.Select(n => new RoomNoticeView(n.At, n.Kind, names.Person(n.Actor), n.Subject is { } s ? names.Person(s) : null)).ToList();
+        return notices.Select(n => new RoomNoticeView(n.At, n.Kind, names.Person(n.Actor), n.Subject is { } s ? names.Person(s) : null, n.RetentionDays)).ToList();
     }
 }

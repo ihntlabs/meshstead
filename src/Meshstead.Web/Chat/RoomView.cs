@@ -11,7 +11,7 @@ public sealed record RoomView(Guid Id, RoomKind Kind, string Name, List<string> 
     bool CanManage = false, DateTimeOffset? ArchivedAt = null, Guid? ArchivedBy = null, bool OpenToOrg = false,
     int UnreadCount = 0, NotificationLevel NotificationLevel = NotificationLevel.All, DateTimeOffset? MutedUntil = null,
     Guid? MainThreadId = null, Guid? GroupId = null, bool OpenToGroup = false, DateTimeOffset? LastActivityAt = null,
-    bool AllowMemberYolo = true)
+    bool AllowMemberYolo = true, int ChatRetentionDays = 0)
 {
     public static RoomView For(Room room, Person caller, string? displayName = null, int unreadCount = 0,
         NotificationLevel notificationLevel = NotificationLevel.All, DateTimeOffset? mutedUntil = null,
@@ -21,5 +21,6 @@ public sealed record RoomView(Guid Id, RoomKind Kind, string Name, List<string> 
             room.Kind == RoomKind.Shared && room.OpenToOrg, unreadCount, notificationLevel, mutedUntil, room.MainThreadId,
             room.Kind == RoomKind.Shared ? room.GroupId : null,
             room.Kind == RoomKind.Shared && room.GroupId is not null && room.OpenToGroup, lastActivityAt,
-            room.Kind != RoomKind.Shared || room.AllowMemberYolo);
+            room.Kind != RoomKind.Shared || room.AllowMemberYolo,
+            room.ChatRetentionDays);
 }

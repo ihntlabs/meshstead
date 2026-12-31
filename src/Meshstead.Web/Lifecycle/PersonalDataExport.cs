@@ -611,7 +611,8 @@ public static class PersonalDataExport
             r.Name,
             r.Kind.ToString(),
             r.JoinedAt.TryGetValue(personId, out var joined) ? joined : null,
-            r.ArchivedAt)).ToList();
+            r.ArchivedAt,
+            r.ChatRetentionDays)).ToList();
 
         return new Plan(
             exportedAt,
@@ -1519,7 +1520,7 @@ public static class PersonalDataExport
 
     internal sealed record SharedBoardCommentDto(Guid Id, Guid BoardId, Guid CardId, string Body, DateTimeOffset CreatedAt);
 
-    internal sealed record RoomDto(Guid Id, string Name, string Kind, DateTimeOffset? JoinedAt, DateTimeOffset? ArchivedAt);
+    internal sealed record RoomDto(Guid Id, string Name, string Kind, DateTimeOffset? JoinedAt, DateTimeOffset? ArchivedAt, int ChatRetentionDays = 0);
 
     internal sealed record SharedMessageAttachmentDto(string Id, string FileName, string MediaType, long Size, string ExportPath);
 

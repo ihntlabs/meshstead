@@ -195,6 +195,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/rooms/{roomId}/people"] = Audience.InlineGate,
         ["PUT /api/rooms/{roomId}/open-to-org"] = Audience.InlineGate,
         ["PUT /api/rooms/{roomId}/allow-member-yolo"] = Audience.InlineGate,
+        ["PUT /api/rooms/{roomId}/retention"] = Audience.InlineGate,
         ["POST /api/rooms/{roomId}/archive"] = Audience.InlineGate,
         ["POST /api/rooms/{roomId}/machine/reset"] = Audience.InlineGate,
         ["POST /api/rooms/{roomId}/restore"] = Audience.InlineGate,
