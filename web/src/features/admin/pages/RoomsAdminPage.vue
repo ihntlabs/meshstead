@@ -135,6 +135,9 @@ const error = computed(() => {
             <span class="min-w-0 break-words">{{ room.name }}</span>
             <Badge v-if="room.openToOrg" data-open-to-org variant="outline">Everyone in organization</Badge>
             <Badge v-if="room.allowMemberYolo === false" data-yolo-disabled variant="outline">Auto-approve off</Badge>
+            <Badge v-if="(room.chatRetentionDays ?? 0) > 0" data-room-retention-badge variant="outline">
+              Auto-delete: {{ room.chatRetentionDays }} {{ room.chatRetentionDays === 1 ? 'day' : 'days' }}
+            </Badge>
             <Badge v-if="room.groupId" data-room-group variant="outline">
               {{ groupName(room.groupId) }}{{ room.openToGroup ? ' (all members)' : '' }}
             </Badge>

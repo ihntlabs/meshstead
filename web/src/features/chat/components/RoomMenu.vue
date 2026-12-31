@@ -19,6 +19,7 @@ import HandOnDialog from './HandOnDialog.vue'
 import RoomAgentsDialog from './RoomAgentsDialog.vue'
 import RoomNotices from './RoomNotices.vue'
 import RoomPeopleDialog from './RoomPeopleDialog.vue'
+import RoomRetentionDialog from './RoomRetentionDialog.vue'
 
 /**
  * The actions on one shared room, each only for someone allowed it: whoever looks after the room (`canManage`) may rename it,
@@ -35,6 +36,8 @@ const me = computed(() => session.me?.personId ?? null)
 const isMember = computed(() => me.value !== null && props.room.people.includes(me.value))
 const isOwner = computed(() => me.value !== null && props.room.owner === me.value)
 const archived = computed(() => props.room.archivedAt !== null)
+const retentionOpen = ref(false)
+const canEditRetention = computed(() => !archived.value && (props.room.kind === 'Shared' ? props.room.canManage : isMember.value))
 /** Who the room could be handed to: someone in it, other than the person asking and whoever already looks after it. */
 const candidates = computed(() => chat.people.filter((p) => props.room.people.includes(p.id) && p.id !== me.value && p.id !== props.room.owner))
 
@@ -244,11 +247,9 @@ const mute = useMutation({
 </script>
 
 <template>
-  <!-- A private room belongs to the pair and has nothing to look after. -->
-  <template v-if="room.kind === 'Shared' || room.kind === 'Direct'">
-    <DropdownMenu :modal="false">
+  <DropdownMenu :modal="false">
       <DropdownMenuTrigger as-child>
-        <Button type="button" variant="ghost" size="icon-sm" :aria-label="`Actions for ${room.name}`">
+        <Button type="button" variant="ghost" size="icon-sm" class="pointer-coarse:min-h-11 pointer-coarse:min-w-11" :aria-label="`Actions for ${room.name}`">
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
@@ -281,6 +282,7 @@ const mute = useMutation({
             >
               {{ room.allowMemberYolo === false ? 'Allow auto-approve in this room' : 'Disable auto-approve in this room' }}
             </DropdownMenuItem>
+            <DropdownMenuItem v-if="!archived" data-room-retention-menu-item @select="retentionOpen = true">Chat retention…</DropdownMenuItem>
             <DropdownMenuItem @select="asking = 'hand'">Transfer ownership…</DropdownMenuItem>
             <DropdownMenuItem @select="asking = 'reset'">Reset workspace</DropdownMenuItem>
             <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
@@ -289,6 +291,16 @@ const mute = useMutation({
           <DropdownMenuItem v-if="isMember && !room.openToOrg" :disabled="leave.isPending.value" @select="startLeaving">Leave</DropdownMenuItem>
           <DropdownMenuItem v-if="room.canManage" variant="destructive" @select="asking = 'delete'">Delete</DropdownMenuItem>
           <template v-if="isMember">
+            <DropdownMenuSeparator />
+            <RoomNotices :room-id="room.id" mode="all" />
+          </template>
+        </template>
+        <template v-else>
+          <template v-if="canEditRetention">
+            <DropdownMenuSeparator />
+            <DropdownMenuItem data-room-retention-menu-item @select="retentionOpen = true">Chat retention…</DropdownMenuItem>
+          </template>
+          <template v-if="isMember && room.kind === 'Direct'">
             <DropdownMenuSeparator />
             <RoomNotices :room-id="room.id" mode="all" />
           </template>
@@ -371,5 +383,5 @@ const mute = useMutation({
       @archive="archiveInstead"
       @cancel="close"
     />
-  </template>
+  <RoomRetentionDialog v-model:open="retentionOpen" :room="room" />
 </template>

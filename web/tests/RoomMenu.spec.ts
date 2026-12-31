@@ -151,7 +151,7 @@ describe('RoomMenu', () => {
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     // The design's order (§7): Leave comes before Delete.
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Disable auto-approve in this room', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Disable auto-approve in this room', 'Chat retention…', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Leave', 'Delete'])
   })
 
   it('an_archived_room_offers_restore_in_place_of_archive', async () => {
@@ -165,14 +165,14 @@ describe('RoomMenu', () => {
     stubFetch({})
     const { w } = mountMenu(managed(), 'p-admin')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Disable auto-approve in this room', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Disable auto-approve in this room', 'Chat retention…', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
   })
 
   it('an_open_to_org_room_hides_people_and_leave_and_toggles_visibility', async () => {
     const { mutations } = stubFetch({ 'PUT /api/rooms/r1/open-to-org': { status: 204 } })
     const { w } = mountMenu(managed({ openToOrg: true }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage agents', 'Make invite-only', 'Disable auto-approve in this room', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage agents', 'Make invite-only', 'Disable auto-approve in this room', 'Chat retention…', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
     menuItem('Make invite-only').click()
     await settle()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/open-to-org'])
@@ -226,10 +226,15 @@ describe('RoomMenu', () => {
     expect(dialog()).toBeNull()
   })
 
-  it('a_private_room_has_no_menu', () => {
+  it('a_private_room_offers_notifications_and_chat_retention_only', async () => {
     stubFetch({})
     const { w } = mountMenu(room({ kind: 'Private' }), 'p-member')
-    expect(w.find('button[aria-label="Actions for Garden"]').exists()).toBe(false)
+    await openMenu(w)
+    expect(menuItems()).toEqual(['Notifications (All)', 'Chat retention…'])
+
+    const archived = mountMenu(room({ kind: 'Private', archivedAt: FIXED_AT, archivedBy: 'p-member' }), 'p-member')
+    await openMenu(archived.w)
+    expect(menuItems()).toEqual(['Notifications (All)'])
   })
 
   it('an_owner_who_leaves_is_asked_to_hand_on_first', async () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, FolderOpen, ListChecks, MessageSquareText, Monitor, Search, Users } from '@lucide/vue'
+import { ArrowLeft, Clock, FolderOpen, ListChecks, MessageSquareText, Monitor, Search, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, defineAsyncComponent, onWatcherCleanup, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -26,6 +26,7 @@ import PromptCachePill from '../components/PromptCachePill.vue'
 import RoomMembersPanel from '../components/RoomMembersPanel.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
+import RoomRetentionDialog from '../components/RoomRetentionDialog.vue'
 import ThreadList from '../components/ThreadList.vue'
 import WorkspaceSwitcherPill from '../components/WorkspaceSwitcherPill.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
@@ -284,27 +285,46 @@ const directPeerId = computed(() =>
   chat.currentRoom?.kind === 'Direct' ? chat.currentRoom.people.find((id) => id !== session.me?.personId) : undefined,
 )
 const directPeerPresence = computed(() => chat.presenceOf(directPeerId.value))
+const retentionDialogOpen = ref(false)
+const retentionDays = computed(() => chat.currentRoom?.chatRetentionDays ?? 0)
+const retentionDaysLabel = computed(() => `${retentionDays.value} ${retentionDays.value === 1 ? 'day' : 'days'}`)
+const retentionTooltip = computed(() => `Messages and inactive threads older than ${retentionDaysLabel.value} are automatically deleted during the daily sweep.`)
+const canEditRetention = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.archivedAt !== null) return false
+  if (room.kind === 'Shared') return room.canManage
+  const me = session.me?.personId ?? null
+  return me !== null && room.people.includes(me)
+})
 const subtitle = computed(() => {
   const room = chat.currentRoom
   if (!room) return ''
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} responding`
-  if (room.kind === 'Private') return 'Agent'
-  if (room.kind === 'Direct') {
-    if (directPeerPresence.value === 'online') return 'Online'
-    if (directPeerPresence.value === 'away') return 'Away'
-    return 'Direct message'
+  let base: string
+  if (room.kind === 'Private') {
+    base = 'Private'
+  } else if (room.kind === 'Direct') {
+    if (directPeerPresence.value === 'online') base = 'Online'
+    else if (directPeerPresence.value === 'away') base = 'Away'
+    else base = 'Direct message'
+  } else {
+    const peopleCount = room.people.length
+    const agentCount = room.agents.length
+    const onlineCount = room.people.filter((id) => chat.presenceOf(id) === 'online').length
+    const parts: string[] = []
+    if (room.openToOrg) parts.push(`Everyone (${peopleCount})`)
+    else if (peopleCount > 0) parts.push(`${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`)
+    if (agentCount > 0) parts.push(`${agentCount} ${agentCount === 1 ? 'agent' : 'agents'}`)
+    if (onlineCount > 0) parts.push(`${onlineCount} online`)
+    const summary = parts.join(' · ')
+    base = isMainStream.value ? summary : (summary ? `${room.name} · ${summary}` : room.name)
   }
-  const peopleCount = room.people.length
-  const agentCount = room.agents.length
-  const onlineCount = room.people.filter((id) => chat.presenceOf(id) === 'online').length
-  const parts: string[] = []
-  if (room.openToOrg) parts.push(`Everyone (${peopleCount})`)
-  else if (peopleCount > 0) parts.push(`${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`)
-  if (agentCount > 0) parts.push(`${agentCount} ${agentCount === 1 ? 'agent' : 'agents'}`)
-  if (onlineCount > 0) parts.push(`${onlineCount} online`)
-  const summary = parts.join(' · ')
-  if (isMainStream.value) return summary
-  return summary ? `${room.name} · ${summary}` : room.name
+  const days = room.chatRetentionDays ?? 0
+  if (days > 0) {
+    const retention = `Auto-deletes after ${days} ${days === 1 ? 'day' : 'days'}`
+    return base ? `${base} · ${retention}` : retention
+  }
+  return base
 })
 </script>
 
@@ -332,7 +352,7 @@ const subtitle = computed(() => {
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
           <h1 class="min-w-0 flex-1 truncate font-serif text-xl font-semibold tracking-[-0.01em]">{{ chat.currentRoom?.name }}</h1>
           <!-- Keyed: a question it has open is about that room, and goes with it. -->
-          <RoomMenu v-if="chat.currentRoom?.kind === 'Shared' || chat.currentRoom?.kind === 'Direct'" :key="chat.currentRoom.id" :room="chat.currentRoom" />
+          <RoomMenu v-if="chat.currentRoom" :key="chat.currentRoom.id" :room="chat.currentRoom" />
           <NavButton />
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -405,6 +425,26 @@ const subtitle = computed(() => {
               Shared memory
             </span>
           </div>
+          <button
+            v-if="retentionDays > 0 && canEditRetention"
+            type="button"
+            data-room-retention-pill
+            :title="retentionTooltip"
+            class="hidden shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground pointer-coarse:min-h-11 @[44rem]:inline-flex"
+            @click="retentionDialogOpen = true"
+          >
+            <Clock class="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Retention: {{ retentionDaysLabel }}</span>
+          </button>
+          <span
+            v-else-if="retentionDays > 0"
+            data-room-retention-pill
+            :title="retentionTooltip"
+            class="hidden shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground @[44rem]:inline-flex"
+          >
+            <Clock class="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Retention: {{ retentionDaysLabel }}</span>
+          </span>
           <Button
             v-if="!showDockedThreads && isSharedRoom"
             variant="ghost"
@@ -511,6 +551,7 @@ const subtitle = computed(() => {
             <ChatMenu
               :key="`header-thread-${chat.currentThread.id}`"
               :thread="chat.currentThread"
+              :wide="wide"
               @hidden="router.replace(`/rooms/${roomId}`)"
             />
           </div>
@@ -530,7 +571,7 @@ const subtitle = computed(() => {
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
         <Conversation ref="conversationEl" @send="handleSend" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>
-            <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
+            <RoomNotices v-if="(chat.currentRoom?.kind === 'Shared' || chat.currentRoom?.kind === 'Direct') && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
           </template>
         </Conversation>
       </section>
@@ -602,5 +643,6 @@ const subtitle = computed(() => {
       @confirm="(mins) => applyComposerYolo(true, `Auto-approve on for ${mins === 60 ? '1 hour' : '8 hours'}.`, mins)"
       @cancel="confirmingYolo = false"
     />
+    <RoomRetentionDialog v-if="chat.currentRoom" v-model:open="retentionDialogOpen" :room="chat.currentRoom" />
   </AppShell>
 </template>

@@ -77,6 +77,7 @@ const kindLabels: Record<string, string> = {
   AgentsChanged: 'Updated agents',
   Deleted: 'Deleted',
   MachineReset: 'Reset workspace machine',
+  RetentionChanged: 'Updated chat retention',
   ContainersOn: 'Enabled agent containers',
   ContainersOff: 'Disabled agent containers',
   Updated: 'Updated',
