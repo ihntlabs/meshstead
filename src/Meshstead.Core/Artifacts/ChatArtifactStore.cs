@@ -91,4 +91,19 @@ public sealed class ChatArtifactStore(IQuerySession session)
             .ToHashSet();
         return [.. candidates.Where(a => orgThreadIds.Contains(a.ThreadId))];
     }
+
+    /// <summary>Lists <see cref="ChatArtifact.Id"/> values for <paramref name="turnIds"/> in <paramref name="threadId"/> so their backing files can be deleted during retention pruning.</summary>
+    public static async Task<IReadOnlyList<string>> ListIdsForTurnsAsync(
+        IQuerySession session,
+        Guid threadId,
+        IReadOnlyCollection<Guid> turnIds,
+        CancellationToken ct)
+    {
+        if (turnIds.Count == 0) return [];
+        var ids = turnIds is Guid[] arr ? arr : turnIds.ToArray();
+        return await session.Query<ChatArtifact>()
+            .Where(a => a.ThreadId == threadId && a.TurnId.IsOneOf(ids))
+            .Select(a => a.Id)
+            .ToListAsync(ct);
+    }
 }

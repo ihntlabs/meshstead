@@ -8,7 +8,7 @@ public class RoomRecordsTests
     private static readonly DateTimeOffset At = new(2026, 3, 4, 5, 6, 7, TimeSpan.Zero);
 
     private static readonly RoomEventKind[] Announced =
-        [RoomEventKind.OwnerChanged, RoomEventKind.Archived, RoomEventKind.Restored, RoomEventKind.AdminJoined, RoomEventKind.MachineReset];
+        [RoomEventKind.OwnerChanged, RoomEventKind.Archived, RoomEventKind.Restored, RoomEventKind.AdminJoined, RoomEventKind.MachineReset, RoomEventKind.RetentionChanged];
 
     public static TheoryData<RoomEventKind> Kinds() => [.. Enum.GetValues<RoomEventKind>()];
 
@@ -47,5 +47,21 @@ public class RoomRecordsTests
         (notice.Actor, notice.Subject, notice.At).ShouldBe((actor, subject, At));
         notice.Id.ShouldNotBe(Guid.Empty);
         notice.Id.ShouldNotBe(audit.Id);
+        notice.RetentionDays.ShouldBeNull();
+    }
+
+    [Fact]
+    public void retention_changed_records_days_on_notice_only()
+    {
+        var room = RoomOf();
+        var actor = Guid.NewGuid();
+
+        var (audit, notice) = RoomRecords.For(room, RoomEventKind.RetentionChanged, actor, subject: null, At, retentionDays: 30);
+
+        audit.Kind.ShouldBe(RoomEventKind.RetentionChanged);
+        typeof(RoomAudit).GetProperty("RetentionDays").ShouldBeNull();
+        notice.ShouldNotBeNull();
+        notice.Kind.ShouldBe(RoomEventKind.RetentionChanged);
+        notice.RetentionDays.ShouldBe(30);
     }
 }

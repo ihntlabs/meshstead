@@ -127,4 +127,67 @@ public sealed class ThreadActivityReader(IQuerySession session)
         session.Query<BackgroundProcessWatch>()
             .Where(w => w.OrgId == orgId && w.WorkspaceKey == workspaceKey && w.Status == BackgroundProcessWatchStatus.Watching)
             .ToListAsync(ct);
+
+    /// <summary>
+    /// True when <paramref name="threadId"/> has any non-terminal <see cref="SubagentRun"/>
+    /// (including <see cref="SubagentStatus.Paused"/>) or any active <see cref="BackgroundProcessWatch"/>.
+    /// </summary>
+    public static async Task<bool> HasActiveWorkAsync(
+        IQuerySession session,
+        Guid threadId,
+        CancellationToken ct = default)
+    {
+        var hasActiveSubagent = await session.Query<SubagentRun>()
+            .AnyAsync(r => r.ParentThreadId == threadId
+                && (r.Status == SubagentStatus.Queued
+                    || r.Status == SubagentStatus.Running
+                    || r.Status == SubagentStatus.WaitingOnChild
+                    || r.Status == SubagentStatus.Paused), ct);
+        if (hasActiveSubagent) return true;
+
+        return await session.Query<BackgroundProcessWatch>()
+            .AnyAsync(w => w.ThreadId == threadId && w.Status == BackgroundProcessWatchStatus.Watching, ct);
+    }
+
+    /// <summary>
+    /// Distinct <see cref="SubagentRun.ParentTurnId"/> values for non-terminal subagent runs
+    /// (including <see cref="SubagentStatus.Paused"/>) on <paramref name="threadId"/>.
+    /// </summary>
+    public static async Task<IReadOnlyList<Guid>> ActiveSubagentParentTurnIdsAsync(
+        IQuerySession session,
+        Guid threadId,
+        CancellationToken ct = default)
+    {
+        var parentTurnIds = await session.Query<SubagentRun>()
+            .Where(r => r.ParentThreadId == threadId
+                && (r.Status == SubagentStatus.Queued
+                    || r.Status == SubagentStatus.Running
+                    || r.Status == SubagentStatus.WaitingOnChild
+                    || r.Status == SubagentStatus.Paused))
+            .Select(r => r.ParentTurnId)
+            .ToListAsync(ct);
+        return [.. parentTurnIds.Where(id => id != Guid.Empty).Distinct()];
+    }
+
+    /// <summary>
+    /// Ids of terminal <see cref="SubagentRun"/>s on <paramref name="threadId"/> whose
+    /// <see cref="SubagentRun.ParentTurnId"/> is in <paramref name="turnIds"/>.
+    /// </summary>
+    public static async Task<IReadOnlyList<Guid>> TerminalSubagentRunIdsForTurnsAsync(
+        IQuerySession session,
+        Guid threadId,
+        IReadOnlyCollection<Guid> turnIds,
+        CancellationToken ct = default)
+    {
+        if (turnIds.Count == 0) return [];
+        var ids = turnIds is Guid[] arr ? arr : turnIds.ToArray();
+        return await session.Query<SubagentRun>()
+            .Where(r => r.ParentThreadId == threadId
+                && r.ParentTurnId.IsOneOf(ids)
+                && (r.Status == SubagentStatus.Completed
+                    || r.Status == SubagentStatus.Failed
+                    || r.Status == SubagentStatus.Cancelled))
+            .Select(r => r.Id)
+            .ToListAsync(ct);
+    }
 }

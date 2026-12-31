@@ -1,5 +1,7 @@
 using JasperFx.Events;
+using Meshstead.Agents;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 
 namespace Meshstead.Core.Tests.Rooms;
 
@@ -194,6 +196,166 @@ public class MessageRedactionTests
         var deletePlan = MessageRedaction.Plan(stream, deletedId);
         deletePlan.IsDeleted.ShouldBeTrue();
         deletePlan.SequencesToMask.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void mask_turn_step_decided_clears_text_and_arguments_while_preserving_billing_metadata()
+    {
+        var turnId = Guid.NewGuid();
+        var replyTo = Guid.NewGuid();
+        var personId = Guid.NewGuid();
+        var usage = new TokenUsage("openai", "gpt-5", 100, 50, 20, 10, 300, "ephemeral", ReasoningEffort.Medium);
+        var call = new RequestedCall("c1", "shell", "{\"cmd\":\"cat secret\"}", BudgetSeconds: 90, MaxResultChars: 4000);
+        var decided = new TurnStepDecided(
+            TurnId: turnId,
+            Step: 2,
+            InReplyTo: replyTo,
+            Agent: "atlas",
+            Text: "Secret model text",
+            Calls: [call],
+            Usage: usage,
+            At: T0,
+            CallsEndBy: T0.AddMinutes(2),
+            UnpostedText: "Hidden unposted",
+            Reasoning: "Private reasoning",
+            ReasoningItems: [new ReasoningItem("r1", "summary", "enc")],
+            ReasoningSource: "openai:default",
+            VerificationNudge: true,
+            AdvisorInterjected: true,
+            AdvisorGuidance: "Watch out",
+            OrgId: Org,
+            PersonId: personId);
+
+        var masked = MessageRedaction.Mask(decided);
+
+        masked.Text.ShouldBeNull();
+        masked.UnpostedText.ShouldBeNull();
+        masked.Reasoning.ShouldBeNull();
+        masked.ReasoningItems.ShouldBeNull();
+        masked.AdvisorGuidance.ShouldBeNull();
+        masked.Calls.ShouldBe([call with { ArgumentsJson = "{}" }]);
+        masked.TurnId.ShouldBe(turnId);
+        masked.Step.ShouldBe(2);
+        masked.InReplyTo.ShouldBe(replyTo);
+        masked.Agent.ShouldBe("atlas");
+        masked.Usage.ShouldBe(usage);
+        masked.At.ShouldBe(T0);
+        masked.OrgId.ShouldBe(Org);
+        masked.PersonId.ShouldBe(personId);
+    }
+
+    [Fact]
+    public void mask_remaining_events_clear_sensitive_payloads_and_preserve_identity()
+    {
+        var turnId = Guid.NewGuid();
+        var summaryId = Guid.NewGuid();
+        var sourceThreadId = Guid.NewGuid();
+        var by = Guid.NewGuid();
+        var usage = new TokenUsage("anthropic", "claude", 200, 40, 0);
+        var checklist = new List<ChecklistItem> { new("1", "Secret task", ChecklistStatus.InProgress) };
+        var checklists = new Dictionary<string, ActiveChecklist> { ["atlas"] = new([by], checklist) };
+        var archived = new List<ArchivedToolOutputRef> { new("shell", "art-1", 512) };
+
+        var toolCompleted = new ToolCallCompleted(turnId, 1, "c1", ToolOutcome.Succeeded, "output", $"room:{Room}", true, T0,
+            Images: [new StepImageRef("img-1", "shot.png", "image/png")], ContentId: "cid", ContentLength: 10, CutAtChars: 5);
+        MessageRedaction.Mask(toolCompleted).ShouldBe(toolCompleted with { Content = "", Images = null });
+
+        var part = new TurnPartAdded(turnId, 1, "p1", TurnPartKinds.McpApp, 1, "c1", "App summary", "{\"artifactId\":\"a1\"}", $"room:{Room}", T0);
+        MessageRedaction.Mask(part).ShouldBe(part with { Summary = "", DataJson = "" });
+
+        var steered = new TurnSteered(turnId, by, "Change plan", T0);
+        MessageRedaction.Mask(steered).ShouldBe(steered with { Text = "" });
+
+        var checklistUpdated = new TurnChecklistUpdated(turnId, "atlas", checklist, T0, [by]);
+        var maskedChecklist = MessageRedaction.Mask(checklistUpdated);
+        maskedChecklist.Tasks.ShouldBeEmpty();
+        maskedChecklist.TurnId.ShouldBe(turnId);
+        maskedChecklist.Agent.ShouldBe("atlas");
+        maskedChecklist.At.ShouldBe(T0);
+        maskedChecklist.Audience.ShouldBe([by]);
+
+        var approval = new ApprovalRequested(turnId, 1, "c1", "atlas", "shell", "{\"cmd\":\"rm\"}", by, "workspace", [by], "Danger", T0.AddMinutes(5), T0,
+            TurnKey: "tk", StandingKey: "sk", StandingLabel: "Always allow secret", TurnLabel: "Allow secret");
+        MessageRedaction.Mask(approval).ShouldBe(approval with { ArgumentsJson = "{}", Target = "", Reason = "", StandingLabel = null, TurnLabel = null });
+
+        var failed = new TurnFailed(turnId, "provider exploded with token");
+        MessageRedaction.Mask(failed).ShouldBe(failed with { Reason = "" });
+
+        var retried = new TurnStepRetried(turnId, 1, 2, "rate limited secret", T0);
+        MessageRedaction.Mask(retried).ShouldBe(retried with { Reason = "" });
+
+        var compacted = new ThreadCompacted(summaryId, Thread, Room, Org, turnId, "atlas", [by], 10, "Old summary", usage, T0, archived, checklist, by);
+        var maskedCompacted = MessageRedaction.Mask(compacted);
+        maskedCompacted.ShouldBe(compacted with { Text = "", ArchivedOutputs = null, ActiveChecklist = null });
+        maskedCompacted.Usage.ShouldBe(usage);
+        maskedCompacted.OrgId.ShouldBe(Org);
+        maskedCompacted.PersonId.ShouldBe(by);
+
+        var continued = new ThreadContinuedFrom(summaryId, Thread, Room, Org, sourceThreadId, "Prev", [by], "Handoff summary", T0, checklist, false, checklists);
+        MessageRedaction.Mask(continued).ShouldBe(continued with { SummaryText = "", ActiveChecklist = null, ActiveChecklists = null });
+    }
+
+    [Fact]
+    public void plan_retention_batch_selects_only_unmasked_matching_events_and_is_idempotent()
+    {
+        var expiredMsgId = Guid.NewGuid();
+        var keepMsgId = Guid.NewGuid();
+        var expiredTurnId = Guid.NewGuid();
+        var keepTurnId = Guid.NewGuid();
+        var expiredSummaryId = Guid.NewGuid();
+        var keepSummaryId = Guid.NewGuid();
+        var by = Guid.NewGuid();
+        var checklist = new List<ChecklistItem> { new("1", "Task", ChecklistStatus.Pending) };
+
+        IEvent[] stream =
+        [
+            new Event<MessagePosted>(Posted(expiredMsgId, "old")) { Sequence = 1 },
+            new Event<MessageEdited>(Edited(expiredMsgId, "old edit", 1)) { Sequence = 2 },
+            new Event<MessagePosted>(Posted(keepMsgId, "recent")) { Sequence = 3 },
+            new Event<TurnStepDecided>(new TurnStepDecided(expiredTurnId, 1, expiredMsgId, "atlas", "reply", [new RequestedCall("c1", "shell", "{\"a\":1}")], null, T0)) { Sequence = 4 },
+            new Event<TurnStepDecided>(new TurnStepDecided(keepTurnId, 1, keepMsgId, "atlas", "keep", [], null, T0)) { Sequence = 5 },
+            new Event<ToolCallCompleted>(new ToolCallCompleted(expiredTurnId, 1, "c1", ToolOutcome.Succeeded, "out", $"room:{Room}", false, T0)) { Sequence = 6 },
+            new Event<TurnPartAdded>(new TurnPartAdded(expiredTurnId, 1, "p1", TurnPartKinds.File, 1, "c1", "sum", "{}", $"room:{Room}", T0)) { Sequence = 7 },
+            new Event<TurnSteered>(new TurnSteered(expiredTurnId, by, "steer", T0)) { Sequence = 8 },
+            new Event<TurnChecklistUpdated>(new TurnChecklistUpdated(expiredTurnId, "atlas", checklist, T0)) { Sequence = 9 },
+            new Event<ApprovalRequested>(new ApprovalRequested(expiredTurnId, 1, "c1", "atlas", "shell", "{\"a\":1}", by, "tgt", [by], "why", T0.AddMinutes(5), T0)) { Sequence = 10 },
+            new Event<TurnFailed>(new TurnFailed(expiredTurnId, "boom")) { Sequence = 11 },
+            new Event<TurnStepRetried>(new TurnStepRetried(expiredTurnId, 1, 1, "retry", T0)) { Sequence = 12 },
+            new Event<ThreadCompacted>(new ThreadCompacted(expiredSummaryId, Thread, Room, Org, keepTurnId, "atlas", [by], 10, "sum text", null, T0)) { Sequence = 13 },
+            new Event<ThreadCompacted>(new ThreadCompacted(keepSummaryId, Thread, Room, Org, expiredTurnId, "atlas", [by], 10, "by turn", null, T0)) { Sequence = 14 },
+            new Event<ThreadContinuedFrom>(new ThreadContinuedFrom(expiredSummaryId, Thread, Room, Org, Guid.NewGuid(), "Old", [by], "handoff", T0)) { Sequence = 15 },
+            new Event<ThreadContinuedFrom>(new ThreadContinuedFrom(keepSummaryId, Thread, Room, Org, Guid.NewGuid(), "Keep", [by], "keep handoff", T0)) { Sequence = 16 },
+        ];
+
+        var msgIds = new HashSet<Guid> { expiredMsgId };
+        var turnIds = new HashSet<Guid> { expiredTurnId };
+        var summaryIds = new HashSet<Guid> { expiredSummaryId };
+
+        var sequences = MessageRedaction.PlanRetentionBatch(stream, msgIds, turnIds, summaryIds);
+
+        sequences.Order().ShouldBe([1L, 2L, 4L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L]);
+
+        IEvent[] maskedStream =
+        [
+            .. stream.Select<IEvent, IEvent>(e => e.Data switch
+            {
+                MessagePosted p when msgIds.Contains(p.MessageId) => new Event<MessagePosted>(MessageRedaction.Mask(p)) { Sequence = e.Sequence },
+                MessageEdited ed when msgIds.Contains(ed.MessageId) => new Event<MessageEdited>(MessageRedaction.Mask(ed)) { Sequence = e.Sequence },
+                TurnStepDecided d when turnIds.Contains(d.TurnId) => new Event<TurnStepDecided>(MessageRedaction.Mask(d)) { Sequence = e.Sequence },
+                ToolCallCompleted c when turnIds.Contains(c.TurnId) => new Event<ToolCallCompleted>(MessageRedaction.Mask(c)) { Sequence = e.Sequence },
+                TurnPartAdded p when turnIds.Contains(p.TurnId) => new Event<TurnPartAdded>(MessageRedaction.Mask(p)) { Sequence = e.Sequence },
+                TurnSteered s when turnIds.Contains(s.TurnId) => new Event<TurnSteered>(MessageRedaction.Mask(s)) { Sequence = e.Sequence },
+                TurnChecklistUpdated u when turnIds.Contains(u.TurnId) => new Event<TurnChecklistUpdated>(MessageRedaction.Mask(u)) { Sequence = e.Sequence },
+                ApprovalRequested r when turnIds.Contains(r.TurnId) => new Event<ApprovalRequested>(MessageRedaction.Mask(r)) { Sequence = e.Sequence },
+                TurnFailed f when turnIds.Contains(f.TurnId) => new Event<TurnFailed>(MessageRedaction.Mask(f)) { Sequence = e.Sequence },
+                TurnStepRetried r when turnIds.Contains(r.TurnId) => new Event<TurnStepRetried>(MessageRedaction.Mask(r)) { Sequence = e.Sequence },
+                ThreadCompacted c when summaryIds.Contains(c.SummaryId) || turnIds.Contains(c.TurnId) => new Event<ThreadCompacted>(MessageRedaction.Mask(c)) { Sequence = e.Sequence },
+                ThreadContinuedFrom c when summaryIds.Contains(c.SummaryId) => new Event<ThreadContinuedFrom>(MessageRedaction.Mask(c)) { Sequence = e.Sequence },
+                _ => e,
+            }),
+        ];
+
+        MessageRedaction.PlanRetentionBatch(maskedStream, msgIds, turnIds, summaryIds).ShouldBeEmpty();
     }
 
     private static MessagePosted Posted(Guid messageId, string text) =>

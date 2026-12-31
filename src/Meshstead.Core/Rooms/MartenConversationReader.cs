@@ -1,4 +1,7 @@
 using Marten;
+using Marten.Events;
+using Marten.Events.Archiving;
+using Meshstead.Mcp;
 using Meshstead.Orgs;
 
 namespace Meshstead.Rooms;
@@ -169,6 +172,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
         return candidates.FirstOrDefault(s =>
             s.RoomId == room.Value
+            && !string.IsNullOrWhiteSpace(s.Text)
             && audience.All(p => s.Audience.Contains(p.Value)));
     }
 
@@ -363,5 +367,190 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         }
 
         return hits;
+    }
+
+    /// <summary>
+    /// Computes a bounded Mode B retention pruning plan for <paramref name="locked"/> under its exclusive stream lock.
+    /// Protects active, parked, waiting (including <c>TurnWaiting</c> without a <see cref="TurnRecord"/>), queued,
+    /// and active/paused-subagent parent turns as well as slow turns whose reply messages remain unpruned.
+    /// Extracts MCP App bundle blob ids from raw <see cref="TurnPartAdded"/> events before event masking runs.
+    /// </summary>
+    public static async Task<RetentionPrunePlan> PlanRetentionPruneAsync(
+        IQuerySession session,
+        ConversationThread locked,
+        DateTimeOffset cutoff,
+        int maxMessages,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(locked);
+        if (maxMessages <= 0) return RetentionPrunePlan.Empty;
+
+        var threadId = locked.Id;
+        var activeTurns = await session.Query<TurnRecord>()
+            .Where(t => t.ThreadId == threadId
+                && (t.Status == TurnStatus.Queued
+                    || t.Status == TurnStatus.Started
+                    || t.Status == TurnStatus.AwaitingApproval))
+            .ToListAsync(ct);
+        var activeSubagentParentTurnIds = await ThreadActivityReader.ActiveSubagentParentTurnIdsAsync(session, threadId, ct);
+
+        var openTurnIds = new HashSet<Guid>();
+        var activeTurnIds = new HashSet<Guid>();
+        foreach (var t in activeTurns)
+        {
+            openTurnIds.Add(t.Id);
+            activeTurnIds.Add(t.Id);
+        }
+        if (locked.ActiveTurn is { } activeTurnId) openTurnIds.Add(activeTurnId);
+        foreach (var k in locked.ParkedTurns.Keys) openTurnIds.Add(k);
+        foreach (var p in locked.PendingApprovals.Values) openTurnIds.Add(p.TurnId);
+        foreach (var w in locked.Waiting) openTurnIds.Add(w.TurnId);
+        foreach (var k in locked.PendingRequiredTurns.Keys) openTurnIds.Add(k);
+        foreach (var id in activeSubagentParentTurnIds) openTurnIds.Add(id);
+
+        var missingOpenTurnIds = openTurnIds.Where(id => !activeTurnIds.Contains(id)).ToArray();
+        var extraOpenTurns = missingOpenTurnIds.Length > 0
+            ? await session.LoadManyAsync<TurnRecord>(ct, missingOpenTurnIds)
+            : [];
+
+        var protectedTriggerIds = new HashSet<Guid>();
+        foreach (var t in activeTurns)
+            if (t.TriggerMessageId != Guid.Empty) protectedTriggerIds.Add(t.TriggerMessageId);
+        foreach (var t in extraOpenTurns)
+            if (t.TriggerMessageId != Guid.Empty) protectedTriggerIds.Add(t.TriggerMessageId);
+        foreach (var w in locked.Waiting)
+            if (w.TriggerMessageId != Guid.Empty) protectedTriggerIds.Add(w.TriggerMessageId);
+        foreach (var triggerId in locked.LastQueued.Values)
+            if (triggerId != Guid.Empty) protectedTriggerIds.Add(triggerId);
+
+        long? openFloorVersion = null;
+        if (protectedTriggerIds.Count > 0)
+        {
+            var triggers = await session.LoadManyAsync<MessageRecord>(ct, protectedTriggerIds);
+            openFloorVersion = triggers
+                .Where(m => m.ThreadId == threadId)
+                .Select(m => (long?)m.Version)
+                .Min();
+            if (triggers.Count < protectedTriggerIds.Count && openFloorVersion is null)
+                return RetentionPrunePlan.Empty;
+        }
+
+        var candidateQuery = session.Query<MessageRecord>()
+            .Where(m => m.ThreadId == threadId && m.At <= cutoff);
+        if (openFloorVersion is { } floor)
+            candidateQuery = candidateQuery.Where(m => m.Version < floor);
+        var candidates = await candidateQuery
+            .OrderBy(m => m.Version)
+            .ToListAsync(ct);
+
+        var prunableMessages = candidates
+            .Where(m => !protectedTriggerIds.Contains(m.Id)
+                && (m.TurnId is null || !openTurnIds.Contains(m.TurnId.Value)))
+            .Take(maxMessages)
+            .ToList();
+
+        var expiredMessageIds = prunableMessages.Select(m => m.Id).ToHashSet();
+        long? minPrunedVersion = prunableMessages.Count > 0 ? prunableMessages[0].Version : null;
+
+        var summaries = await session.Query<ThreadSummaryRecord>()
+            .Where(s => s.ThreadId == threadId)
+            .Select(s => new { s.Id, s.UpToVersion, s.At })
+            .ToListAsync(ct);
+        var invalidatedSummaryIds = summaries
+            .Where(s => (minPrunedVersion.HasValue && s.UpToVersion >= minPrunedVersion.Value)
+                || (s.UpToVersion == 0 && s.At <= cutoff))
+            .Select(s => s.Id)
+            .ToList();
+
+        if (prunableMessages.Count == 0 && invalidatedSummaryIds.Count == 0)
+            return RetentionPrunePlan.Empty;
+
+        var candidateTurnIds = new HashSet<Guid>();
+        foreach (var m in prunableMessages)
+        {
+            if (m.TurnId is { } tid && !openTurnIds.Contains(tid))
+                candidateTurnIds.Add(tid);
+        }
+
+        if (expiredMessageIds.Count > 0)
+        {
+            var expiredMessageIdArray = expiredMessageIds.ToArray();
+            var triggeredTurnIds = await session.Query<TurnRecord>()
+                .Where(t => t.ThreadId == threadId && t.TriggerMessageId.IsOneOf(expiredMessageIdArray))
+                .Select(t => t.Id)
+                .ToListAsync(ct);
+            foreach (var turnId in triggeredTurnIds)
+            {
+                if (!openTurnIds.Contains(turnId))
+                    candidateTurnIds.Add(turnId);
+            }
+        }
+
+        var expiredTurnIds = new List<Guid>();
+        if (candidateTurnIds.Count > 0)
+        {
+            var messagesWithTurns = await session.Query<MessageRecord>()
+                .Where(m => m.ThreadId == threadId && m.TurnId != null)
+                .Select(m => new { m.Id, m.TurnId })
+                .ToListAsync(ct);
+            var survivingTurnIds = messagesWithTurns
+                .Where(m => m.TurnId is { } tid && candidateTurnIds.Contains(tid) && !expiredMessageIds.Contains(m.Id))
+                .Select(m => m.TurnId!.Value)
+                .ToHashSet();
+
+            foreach (var turnId in candidateTurnIds)
+            {
+                if (!survivingTurnIds.Contains(turnId))
+                    expiredTurnIds.Add(turnId);
+            }
+        }
+
+        var stepBlobIds = new HashSet<string>(StringComparer.Ordinal);
+        var mcpBundleBlobIds = new HashSet<string>(StringComparer.Ordinal);
+        if (expiredTurnIds.Count > 0)
+        {
+            var expiredTurnIdSet = expiredTurnIds.ToHashSet();
+            var expiredTurnIdArray = expiredTurnIds.ToArray();
+
+            var steps = await session.Query<TurnStepRecord>()
+                .Where(s => s.ThreadId == threadId && s.TurnId.IsOneOf(expiredTurnIdArray))
+                .ToListAsync(ct);
+            foreach (var step in steps)
+            {
+                foreach (var call in step.Calls)
+                {
+                    if (call.Images is not { Count: > 0 }) continue;
+                    foreach (var img in call.Images)
+                    {
+                        if (!string.IsNullOrWhiteSpace(img.ArtifactId))
+                            stepBlobIds.Add(img.ArtifactId);
+                    }
+                }
+            }
+
+            var mcpEvents = await session.Events.QueryAllRawEvents()
+                .Where(e => e.MaybeArchived()
+                    && e.StreamId == threadId
+                    && e.EventTypesAre(typeof(TurnPartAdded)))
+                .ToListAsync(ct);
+            foreach (var ev in mcpEvents)
+            {
+                if (ev.Data is TurnPartAdded part
+                    && part.Kind == TurnPartKinds.McpApp
+                    && expiredTurnIdSet.Contains(part.TurnId)
+                    && McpAppPartData.TryParse(part.DataJson)?.ArtifactId is { Length: > 0 } artifactId)
+                {
+                    mcpBundleBlobIds.Add(artifactId);
+                }
+            }
+        }
+
+        return new RetentionPrunePlan(
+            prunableMessages,
+            expiredTurnIds,
+            invalidatedSummaryIds,
+            [.. stepBlobIds],
+            [.. mcpBundleBlobIds]);
     }
 }

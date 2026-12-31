@@ -84,3 +84,19 @@ public sealed record ConversationSearchHit(
 /// everything before them that this audience may use, or null.
 /// </summary>
 public sealed record ConversationContext(IReadOnlyList<MessageRecord> Messages, IReadOnlyList<TurnStepRecord> Steps, ThreadSummaryRecord? Summary = null);
+
+/// <summary>
+/// Bounded Mode B retention pruning plan for one open thread, computed under its exclusive stream lock by
+/// <see cref="MartenConversationReader.PlanRetentionPruneAsync"/>.
+/// </summary>
+public sealed record RetentionPrunePlan(
+    IReadOnlyList<MessageRecord> PrunableMessages,
+    IReadOnlyList<Guid> ExpiredTurnIds,
+    IReadOnlyList<Guid> InvalidatedSummaryIds,
+    IReadOnlyList<string> StepBlobIds,
+    IReadOnlyList<string> McpBundleBlobIds)
+{
+    public static RetentionPrunePlan Empty { get; } = new([], [], [], [], []);
+
+    public bool IsEmpty => PrunableMessages.Count == 0 && InvalidatedSummaryIds.Count == 0;
+}

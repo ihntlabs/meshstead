@@ -84,6 +84,20 @@ public class StoredEnumTests
     public void room_kind_numbers_never_change(RoomKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
+    [InlineData(RoomEventKind.Created, 0)] // RoomAudit, RoomNotice
+    [InlineData(RoomEventKind.OwnerChanged, 1)]
+    [InlineData(RoomEventKind.Archived, 2)]
+    [InlineData(RoomEventKind.Restored, 3)]
+    [InlineData(RoomEventKind.AdminJoined, 4)]
+    [InlineData(RoomEventKind.Renamed, 5)]
+    [InlineData(RoomEventKind.PeopleChanged, 6)]
+    [InlineData(RoomEventKind.AgentsChanged, 7)]
+    [InlineData(RoomEventKind.Deleted, 8)]
+    [InlineData(RoomEventKind.MachineReset, 9)]
+    [InlineData(RoomEventKind.RetentionChanged, 10)]
+    public void room_event_kind_numbers_never_change(RoomEventKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
     [InlineData(OrgRole.Admin, 0)] // Person
     [InlineData(OrgRole.Member, 1)]
     public void org_role_numbers_never_change(OrgRole value, int stored) => ((int)value).ShouldBe(stored);
