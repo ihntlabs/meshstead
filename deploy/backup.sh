@@ -327,6 +327,7 @@ failed=0
 made=()
 current_partial=""
 
+# shellcheck disable=SC2329
 cleanup_partial() {
   [[ -z "$current_partial" ]] || rm -f -- "$current_partial"
 }
