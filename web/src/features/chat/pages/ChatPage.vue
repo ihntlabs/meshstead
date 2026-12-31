@@ -322,7 +322,7 @@ const subtitle = computed(() => {
   const days = room.chatRetentionDays ?? 0
   if (days > 0) {
     const retention = `Auto-deletes after ${days} ${days === 1 ? 'day' : 'days'}`
-    return base ? `${base} · ${retention}` : retention
+    return base ? `${retention} · ${base}` : retention
   }
   return base
 })

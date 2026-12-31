@@ -310,7 +310,7 @@ describe('ChatPage retention indicators', () => {
 
   it('shows_header_pill_and_subtitle_and_opens_dialog_when_editable', async () => {
     const { w } = await mountChatPage(room({ kind: 'Shared', name: 'Garden', canManage: true, chatRetentionDays: 30 }))
-    expect(w.text()).toContain('Auto-deletes after 30 days')
+    expect(w.get('header p').text()).toMatch(/^Auto-deletes after 30 days · /)
     const pill = w.get('[data-room-retention-pill]')
     expect(pill.element.tagName).toBe('BUTTON')
     expect(pill.text()).toBe('Retention: 30 days')
@@ -324,12 +324,12 @@ describe('ChatPage retention indicators', () => {
     const pill = sharedMember.w.get('[data-room-retention-pill]')
     expect(pill.element.tagName).toBe('SPAN')
     expect(pill.text()).toBe('Retention: 1 day')
-    expect(sharedMember.w.text()).toContain('Auto-deletes after 1 day')
+    expect(sharedMember.w.get('header p').text()).toMatch(/^Auto-deletes after 1 day · /)
     sharedMember.w.unmount()
     wrappers.pop()
 
     const direct = await mountChatPage(room({ kind: 'Direct', name: 'Amanda', canManage: false, chatRetentionDays: 30 }))
-    expect(direct.w.text()).toContain('Auto-deletes after 30 days')
+    expect(direct.w.get('header p').text()).toMatch(/^Auto-deletes after 30 days · /)
     expect(direct.w.get('[data-room-retention-pill]').element.tagName).toBe('BUTTON')
     expect(direct.w.text()).toContain('Jeff set chat retention to 30 days')
   })
