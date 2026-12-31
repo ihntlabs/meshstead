@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, useId, watch } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -17,6 +17,14 @@ import type { Room } from '../types'
 const props = defineProps<{ room: Room }>()
 const open = defineModel<boolean>('open', { required: true })
 
+const PRESET_OPTIONS = [
+  { value: '0', label: 'Keep indefinitely (default)' },
+  { value: '7', label: '7 days' },
+  { value: '30', label: '30 days' },
+  { value: '90', label: '90 days' },
+  { value: '365', label: '1 year (365 days)' },
+  { value: 'custom', label: 'Custom (1 to 3,650 days)...' },
+] as const
 const PRESETS = new Set([0, 7, 30, 90, 365])
 const MAX_DAYS = 3650
 
@@ -29,6 +37,11 @@ const errorId = useId()
 const preset = ref('0')
 const customDays = ref('30')
 const confirmOpen = ref(false)
+const confirmCopy = shallowRef({ title: '', description: '', label: 'Confirm' })
+
+const selectedPresetLabel = computed(() =>
+  PRESET_OPTIONS.find((opt) => opt.value === preset.value)?.label ?? 'Keep indefinitely (default)',
+)
 
 const savedDays = computed(() => props.room.chatRetentionDays ?? 0)
 
@@ -122,6 +135,11 @@ function needsConfirm(nextDays: number): boolean {
 function onSubmit() {
   if (!canSave.value || parsedDays.value === null) return
   if (needsConfirm(parsedDays.value)) {
+    confirmCopy.value = {
+      title: confirmTitle.value,
+      description: confirmDescription.value,
+      label: confirmLabel.value,
+    }
     confirmOpen.value = true
     return
   }
@@ -152,15 +170,10 @@ function onDialogOpenChange(next: boolean) {
           <FieldLabel :for="selectId">Keep messages for</FieldLabel>
           <Select v-model="preset" :disabled="mutation.isPending.value">
             <SelectTrigger :id="selectId" data-retention-preset class="w-full pointer-coarse:min-h-11">
-              <SelectValue />
+              <SelectValue>{{ selectedPresetLabel }}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="0">Keep indefinitely (default)</SelectItem>
-              <SelectItem value="7">7 days</SelectItem>
-              <SelectItem value="30">30 days</SelectItem>
-              <SelectItem value="90">90 days</SelectItem>
-              <SelectItem value="365">1 year (365 days)</SelectItem>
-              <SelectItem value="custom">Custom (1 to 3,650 days)...</SelectItem>
+              <SelectItem v-for="opt in PRESET_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</SelectItem>
             </SelectContent>
           </Select>
         </Field>
@@ -201,9 +214,9 @@ function onDialogOpenChange(next: boolean) {
   <ConfirmDialog
     v-model:open="confirmOpen"
     variant="destructive"
-    :title="confirmTitle"
-    :description="confirmDescription"
-    :confirm-label="confirmLabel"
+    :title="confirmCopy.title"
+    :description="confirmCopy.description"
+    :confirm-label="confirmCopy.label"
     confirming-label="Saving..."
     :busy="mutation.isPending.value"
     confirm-test-id="confirm-room-retention"

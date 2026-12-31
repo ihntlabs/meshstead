@@ -300,31 +300,23 @@ const subtitle = computed(() => {
   const room = chat.currentRoom
   if (!room) return ''
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} responding`
-  let base: string
-  if (room.kind === 'Private') {
-    base = 'Private'
-  } else if (room.kind === 'Direct') {
-    if (directPeerPresence.value === 'online') base = 'Online'
-    else if (directPeerPresence.value === 'away') base = 'Away'
-    else base = 'Direct message'
-  } else {
-    const peopleCount = room.people.length
-    const agentCount = room.agents.length
-    const onlineCount = room.people.filter((id) => chat.presenceOf(id) === 'online').length
-    const parts: string[] = []
-    if (room.openToOrg) parts.push(`Everyone (${peopleCount})`)
-    else if (peopleCount > 0) parts.push(`${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`)
-    if (agentCount > 0) parts.push(`${agentCount} ${agentCount === 1 ? 'agent' : 'agents'}`)
-    if (onlineCount > 0) parts.push(`${onlineCount} online`)
-    const summary = parts.join(' · ')
-    base = isMainStream.value ? summary : (summary ? `${room.name} · ${summary}` : room.name)
+  if (room.kind === 'Private') return 'Private'
+  if (room.kind === 'Direct') {
+    if (directPeerPresence.value === 'online') return 'Online'
+    if (directPeerPresence.value === 'away') return 'Away'
+    return 'Direct message'
   }
-  const days = room.chatRetentionDays ?? 0
-  if (days > 0) {
-    const retention = `Auto-deletes after ${days} ${days === 1 ? 'day' : 'days'}`
-    return base ? `${retention} · ${base}` : retention
-  }
-  return base
+  const peopleCount = room.people.length
+  const agentCount = room.agents.length
+  const onlineCount = room.people.filter((id) => chat.presenceOf(id) === 'online').length
+  const parts: string[] = []
+  if (room.openToOrg) parts.push(`Everyone (${peopleCount})`)
+  else if (peopleCount > 0) parts.push(`${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`)
+  if (agentCount > 0) parts.push(`${agentCount} ${agentCount === 1 ? 'agent' : 'agents'}`)
+  if (onlineCount > 0) parts.push(`${onlineCount} online`)
+  const summary = parts.join(' · ')
+  if (isMainStream.value) return summary
+  return summary ? `${room.name} · ${summary}` : room.name
 })
 </script>
 
@@ -557,6 +549,26 @@ const subtitle = computed(() => {
           </div>
           <NavButton class="shrink-0" />
         </header>
+        <button
+          v-if="retentionDays > 0 && canEditRetention"
+          type="button"
+          data-room-retention-mobile-bar
+          :title="retentionTooltip"
+          class="flex w-full items-center gap-1.5 border-b border-border/70 bg-muted/60 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground pointer-coarse:min-h-11 @[44rem]:hidden"
+          @click="retentionDialogOpen = true"
+        >
+          <Clock class="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Auto-deletes after {{ retentionDaysLabel }}</span>
+        </button>
+        <div
+          v-else-if="retentionDays > 0"
+          data-room-retention-mobile-bar
+          :title="retentionTooltip"
+          class="flex w-full items-center gap-1.5 border-b border-border/70 bg-muted/60 px-3 py-1.5 text-xs text-muted-foreground @[44rem]:hidden"
+        >
+          <Clock class="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Auto-deletes after {{ retentionDaysLabel }}</span>
+        </div>
         <div
           v-if="currentPrivateAgent?.runtime === 'ExternalAcp' || currentPrivateAgent?.runtime === 'ExternalA2a'"
           data-bridged-agent-bar

@@ -27,7 +27,7 @@ const query = useQuery({
 })
 /** Newest first, as the server sends them, keeping only the kinds the design words. */
 const lines = computed(() =>
-  (query.data.value ?? []).flatMap((n) => {
+  (Array.isArray(query.data.value) ? query.data.value : []).flatMap((n) => {
     const text = noticeText(n)
     return text ? [{ at: n.at, text }] : []
   }),

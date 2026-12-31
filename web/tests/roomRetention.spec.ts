@@ -128,8 +128,10 @@ describe('RoomRetentionDialog', () => {
     expect(saveButton()!.disabled).toBe(true)
 
     await setPreset('30')
+    expect(document.querySelector('[data-retention-preset]')?.textContent?.trim()).toBe('30 days')
     expect(saveButton()!.disabled).toBe(false)
     await setPreset('0')
+    expect(document.querySelector('[data-retention-preset]')?.textContent?.trim()).toBe('Keep indefinitely (default)')
     expect(saveButton()!.disabled).toBe(true)
 
     off.w.unmount()
@@ -137,8 +139,15 @@ describe('RoomRetentionDialog', () => {
 
     mountRetentionDialog(room({ chatRetentionDays: 12 }))
     await flushPromises()
+    expect(document.querySelector('[data-retention-preset]')?.textContent?.trim()).toBe('Custom (1 to 3,650 days)...')
     expect(customInput()?.value).toBe('12')
     expect(saveButton()!.disabled).toBe(true)
+
+    await setPreset('30')
+    expect(document.querySelector('[data-retention-preset]')?.textContent?.trim()).toBe('30 days')
+    expect(customInput()).toBeNull()
+    await setPreset('custom')
+    expect(customInput()?.value).toBe('12')
 
     await setCustom('0')
     expect(saveButton()!.disabled).toBe(true)
@@ -158,7 +167,7 @@ describe('RoomRetentionDialog', () => {
   it('confirms_before_enabling_with_busy_state_and_room_kind_copy', async () => {
     const slow = held()
     const { mutations, bodies } = stubFetch({ 'PUT /api/rooms/r1/retention': slow.route })
-    mountRetentionDialog(room({ kind: 'Shared', name: 'Garden', chatRetentionDays: 0 }))
+    const { w } = mountRetentionDialog(room({ kind: 'Shared', name: 'Garden', chatRetentionDays: 0 }))
     await flushPromises()
 
     await setPreset('30')
@@ -175,6 +184,12 @@ describe('RoomRetentionDialog', () => {
     await flushPromises()
     expect(confirmButton()!.disabled).toBe(true)
     expect(confirmButton()!.textContent?.trim()).toBe('Saving...')
+
+    // Simulate the room prop updating to 30 before ConfirmDialog finishes closing.
+    await w.setProps({ room: room({ kind: 'Shared', name: 'Garden', chatRetentionDays: 30 }) })
+    await flushPromises()
+    expect(alertDialog()!.textContent).toContain('Turn on automatic chat deletion?')
+    expect(alertDialog()!.textContent).not.toContain('Shortening retention from 30 days to 30 days')
 
     slow.release({ status: 204 })
     await flushPromises()
@@ -308,9 +323,12 @@ describe('ChatPage retention indicators', () => {
     return { w, chat }
   }
 
-  it('shows_header_pill_and_subtitle_and_opens_dialog_when_editable', async () => {
+  it('shows_header_pill_and_mobile_bar_and_opens_dialog_when_editable', async () => {
     const { w } = await mountChatPage(room({ kind: 'Shared', name: 'Garden', canManage: true, chatRetentionDays: 30 }))
-    expect(w.get('header p').text()).toMatch(/^Auto-deletes after 30 days · /)
+    expect(w.get('header p').text()).not.toContain('Auto-deletes after')
+    const mobileBar = w.get('[data-room-retention-mobile-bar]')
+    expect(mobileBar.element.tagName).toBe('BUTTON')
+    expect(mobileBar.text()).toBe('Auto-deletes after 30 days')
     const pill = w.get('[data-room-retention-pill]')
     expect(pill.element.tagName).toBe('BUTTON')
     expect(pill.text()).toBe('Retention: 30 days')
@@ -319,17 +337,20 @@ describe('ChatPage retention indicators', () => {
     expect(dialog()?.getAttribute('data-room-retention-dialog')).not.toBeNull()
   })
 
-  it('renders_static_pill_for_non_managing_shared_member_and_notices_for_direct_room', async () => {
+  it('renders_static_pill_and_mobile_bar_for_non_managing_shared_member_and_notices_for_direct_room', async () => {
     const sharedMember = await mountChatPage(room({ kind: 'Shared', name: 'Garden', canManage: false, chatRetentionDays: 1 }))
     const pill = sharedMember.w.get('[data-room-retention-pill]')
     expect(pill.element.tagName).toBe('SPAN')
     expect(pill.text()).toBe('Retention: 1 day')
-    expect(sharedMember.w.get('header p').text()).toMatch(/^Auto-deletes after 1 day · /)
+    const mobileBar = sharedMember.w.get('[data-room-retention-mobile-bar]')
+    expect(mobileBar.element.tagName).toBe('DIV')
+    expect(mobileBar.text()).toBe('Auto-deletes after 1 day')
+    expect(sharedMember.w.get('header p').text()).not.toContain('Auto-deletes after')
     sharedMember.w.unmount()
     wrappers.pop()
 
     const direct = await mountChatPage(room({ kind: 'Direct', name: 'Amanda', canManage: false, chatRetentionDays: 30 }))
-    expect(direct.w.get('header p').text()).toMatch(/^Auto-deletes after 30 days · /)
+    expect(direct.w.get('[data-room-retention-mobile-bar]').text()).toBe('Auto-deletes after 30 days')
     expect(direct.w.get('[data-room-retention-pill]').element.tagName).toBe('BUTTON')
     expect(direct.w.text()).toContain('Jeff set chat retention to 30 days')
   })
