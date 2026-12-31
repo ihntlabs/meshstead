@@ -421,8 +421,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             if (t.TriggerMessageId != Guid.Empty) protectedTriggerIds.Add(t.TriggerMessageId);
         foreach (var w in locked.Waiting)
             if (w.TriggerMessageId != Guid.Empty) protectedTriggerIds.Add(w.TriggerMessageId);
-        foreach (var triggerId in locked.LastQueued.Values)
-            if (triggerId != Guid.Empty) protectedTriggerIds.Add(triggerId);
 
         long? openFloorVersion = null;
         if (protectedTriggerIds.Count > 0)
@@ -436,19 +434,37 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 return RetentionPrunePlan.Empty;
         }
 
-        var candidateQuery = session.Query<MessageRecord>()
-            .Where(m => m.ThreadId == threadId && m.At <= cutoff);
-        if (openFloorVersion is { } floor)
-            candidateQuery = candidateQuery.Where(m => m.Version < floor);
-        var candidates = await candidateQuery
-            .OrderBy(m => m.Version)
-            .ToListAsync(ct);
+        var prunableMessages = new List<MessageRecord>(maxMessages);
+        var pageSize = Math.Max(maxMessages * 2, 100);
+        long? lastSeenVersion = null;
+        while (prunableMessages.Count < maxMessages)
+        {
+            var candidateQuery = session.Query<MessageRecord>()
+                .Where(m => m.ThreadId == threadId && m.At <= cutoff);
+            if (openFloorVersion is { } floor)
+                candidateQuery = candidateQuery.Where(m => m.Version < floor);
+            if (lastSeenVersion is { } afterVersion)
+                candidateQuery = candidateQuery.Where(m => m.Version > afterVersion);
 
-        var prunableMessages = candidates
-            .Where(m => !protectedTriggerIds.Contains(m.Id)
-                && (m.TurnId is null || !openTurnIds.Contains(m.TurnId.Value)))
-            .Take(maxMessages)
-            .ToList();
+            var page = await candidateQuery
+                .OrderBy(m => m.Version)
+                .Take(pageSize)
+                .ToListAsync(ct);
+            if (page.Count == 0) break;
+
+            foreach (var m in page)
+            {
+                if (!protectedTriggerIds.Contains(m.Id)
+                    && (m.TurnId is null || !openTurnIds.Contains(m.TurnId.Value)))
+                {
+                    prunableMessages.Add(m);
+                    if (prunableMessages.Count == maxMessages) break;
+                }
+            }
+
+            lastSeenVersion = page[^1].Version;
+            if (page.Count < pageSize) break;
+        }
 
         var expiredMessageIds = prunableMessages.Select(m => m.Id).ToHashSet();
         long? minPrunedVersion = prunableMessages.Count > 0 ? prunableMessages[0].Version : null;
@@ -490,12 +506,13 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         var expiredTurnIds = new List<Guid>();
         if (candidateTurnIds.Count > 0)
         {
+            var candidateTurnIdArray = candidateTurnIds.ToArray();
             var messagesWithTurns = await session.Query<MessageRecord>()
-                .Where(m => m.ThreadId == threadId && m.TurnId != null)
+                .Where(m => m.ThreadId == threadId && m.TurnId != null && m.TurnId.Value.IsOneOf(candidateTurnIdArray))
                 .Select(m => new { m.Id, m.TurnId })
                 .ToListAsync(ct);
             var survivingTurnIds = messagesWithTurns
-                .Where(m => m.TurnId is { } tid && candidateTurnIds.Contains(tid) && !expiredMessageIds.Contains(m.Id))
+                .Where(m => m.TurnId is { } tid && !expiredMessageIds.Contains(m.Id))
                 .Select(m => m.TurnId!.Value)
                 .ToHashSet();
 
@@ -552,5 +569,34 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             invalidatedSummaryIds,
             [.. stepBlobIds],
             [.. mcpBundleBlobIds]);
+    }
+
+    /// <summary>
+    /// Returns the newest surviving message id and timestamp on <paramref name="threadId"/> excluding
+    /// <paramref name="excludedMessageIds"/>, or <c>(null, null)</c> when no messages remain.
+    /// </summary>
+    public static async Task<(Guid? MessageId, DateTimeOffset? At)> LatestSurvivingMessageAsync(
+        IQuerySession session,
+        Guid threadId,
+        IReadOnlyCollection<Guid> excludedMessageIds,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var excluded = excludedMessageIds as IReadOnlySet<Guid> ?? excludedMessageIds.ToHashSet();
+        var take = Math.Max(1, excludedMessageIds.Count + 1);
+        var latest = await session.Query<MessageRecord>()
+            .Where(m => m.ThreadId == threadId)
+            .OrderByDescending(m => m.Version)
+            .Take(take)
+            .Select(m => new { m.Id, m.At })
+            .ToListAsync(ct);
+
+        foreach (var row in latest)
+        {
+            if (!excluded.Contains(row.Id))
+                return (row.Id, row.At);
+        }
+
+        return (null, null);
     }
 }

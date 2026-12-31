@@ -347,6 +347,12 @@ public sealed class ConversationThread
             mine.PeopleMessagesSince = 0;
         }
     }
+
+    public void Apply(ThreadRetentionHeadReset e)
+    {
+        LastMessageId = e.LastMessageId;
+        LastMessageAt = e.LastMessageAt;
+    }
 }
 
 /// <summary>A turn waiting for its thread (<see cref="TurnWaiting"/>): enough to send its start again.</summary>

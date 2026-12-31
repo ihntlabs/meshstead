@@ -102,6 +102,9 @@ public sealed record MessageDeleted(
     Guid DeletedBy,
     DateTimeOffset DeletedAt) : IMessageEvent;
 
+/// <summary>Updates a thread's cached head message pointer after retention pruning deletes the previous head message.</summary>
+public sealed record ThreadRetentionHeadReset(Guid? LastMessageId, DateTimeOffset? LastMessageAt);
+
 /// <summary>A person or agent added an emoji reaction to a message.</summary>
 public sealed record MessageReactionAdded(
     Guid MessageId,
