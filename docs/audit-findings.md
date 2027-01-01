@@ -1,6 +1,6 @@
 # Audit Findings & Hardening Tracker
 
-Last updated: `2026-12-31`
+Last updated: `2027-01-01`
 
 This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
 
@@ -13,7 +13,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 12 | 0 | 12 |
 | Deletion Management (`D1`-`D12`) | 13 | 0 | 13 |
-| Product & Industry Gaps (`G1`-`G12`) | 1 | 11 | 12 |
+| Product & Industry Gaps (`G1`-`G12`) | 2 | 10 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #454 / #455:** Org migration to `ihntlabs/meshstead`, `ubuntu-latest` CI runners.
@@ -158,7 +158,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [ ] **G5:** Optional TOTP second factor for password accounts.
 - [ ] **G6:** Per-person pinning, folders, or tags for rooms and threads.
 - [ ] **G7:** Expiring, revocable read-only share links (off by default, admin-controlled).
-- [ ] **G8:** Side-by-side model comparison view (run one prompt across two agents).
+- [x] **G8 (Deferred, out of scope):** Side-by-side model comparison view (run one prompt across two agents). Deferred out of scope because Meshstead is agent- and workspace-first rather than a stateless model picker: parallel tool-calling runs introduce side-effect conflicts, while multi-agent rooms and G1 conversation branching already cover practical team workflows.
 - [x] **G9:** Added optional per-room chat retention (`Room.ChatRetentionDays`, default `0` = keep indefinitely, bounds `1..3650` days; zero migration) across `Shared`, `Direct`, and `Private` rooms via `PUT /api/rooms/{roomId}/retention` (`SetRoomRetentionEndpoint`, inline Wall-1 gate: `Shared` owner/admin with `RoomAudit` + `RoomNotice`, `Direct` either participant with `RoomNotice` only via `RoomChange.AnnouncedOnly`, `Private` sole member with zero audit/notice, archived rooms return `409`). Added daily `SweepRoomRetention` (`52 3 * * *`) and `SweepRoomChatRetention` on durable queue `"room-retention"` (parallelism `2`, live `ChatRetentionDays <= 0 || DeletingAt != null` re-check before `cutoff`, progress-gated self-requeue): Mode A closes and erases stale non-main threads (preserving open/parked/waiting turns, paused subagents, watching processes, pending approvals/requests, and non-`Done` `WorkCard` links, with `clearWorkspace: false`), and Mode B prunes expired messages inside `MainThreadId` and active threads using SQL-bounded `MartenConversationReader.PlanRetentionPruneAsync` (`openFloorVersion` mirroring `OldestOpenTriggerAsync` without stale `LastQueued`, surviving-reply guard, pre-masking `McpAppPartData.ArtifactId` and `StepImageRef.ArtifactId` blob extraction, `ThreadRetentionHeadReset` head metadata update, `TurnChecklistUpdated` clearing live `ActiveChecklists`, `TurnRecord` scrubbing incl. `Allowances`, `SubagentStepRecord` by `RunId`, `LearnedStore.ForgetAsync` + D4 `ForgetExternalMemory`, `ForgottenSource` cleanup, and 12-event masking on partitioned `chat-redaction` via `IChatRedactionMessage` + `RedactThreadRetentionBatchHandler` with idempotent post-commit `TurnRecord` scrub). Added `RoomRetentionDialog.vue` (presets + custom days, `<ConfirmDialog>` on enable/shorten with snapshotted copy, explicit `<SelectValue>` label), `RoomMenu.vue` / `ChatMenu.vue` (`wide` prop for single mobile Private overflow menu), desktop header pill (`Retention: N days`), full-width mobile retention bar (`Auto-deletes after N days`), `RoomNotices` on `Direct` rooms, `RoomsAdminPage` badge (`Auto-delete: N days`), and `AuditLogTab` label (`Updated chat retention`). *Notes / scope:* matching `D2`, `MessagePosted` retains non-body structural metadata (`Attachments` file names, `JobName`, `ProcessPost`, `SubagentPost`, `RoutingNote`, `Fallback`) for projection rebuilds; `ApprovalDecided.AllowTarget` is not masked yet; `/workspace` files are preserved by retention sweeps.
 - [ ] **G10:** Member self-service usage view (monthly spend vs personal cap).
 - [ ] **G11:** Local model management UI (pull/remove Ollama models with progress).
