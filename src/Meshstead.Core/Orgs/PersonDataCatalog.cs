@@ -20,6 +20,7 @@ using Meshstead.Knowledge;
 using Meshstead.MailCalendar;
 using Meshstead.Mcp;
 using Meshstead.Memories;
+using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Search;
 using Meshstead.Secrets;
@@ -193,5 +194,6 @@ public static class PersonDataCatalog
         new("StoredProvider", PersonDataDisposition.KeepAuditOrUsage, false, "UpdatedBy (opaque admin Guid)"),
         new(typeof(SystemEmailSetting), PersonDataDisposition.KeepAuditOrUsage, false, "UpdatedByPersonId (opaque admin Guid)"),
         new(typeof(VoiceSettings), PersonDataDisposition.KeepAuditOrUsage, false, "UpdatedBy (opaque admin Guid)"),
+        new(typeof(OllamaModelPull), PersonDataDisposition.KeepAuditOrUsage, false, "RequestedBy (opaque admin Guid; swept after 7 days)"),
     ];
 }

@@ -30,6 +30,9 @@ public enum OrgAuditKind
     ToolOutputRetentionUpdated = 20,
     PersonErased = 21,
     AuditRetentionUpdated = 22,
+    OllamaModelPullStarted = 23,
+    OllamaModelPullCancelled = 24,
+    OllamaModelRemoved = 25,
 }
 
 /// <summary>
