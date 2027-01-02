@@ -68,6 +68,8 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   let foldersSeq = 0
   /** Counts thread-list reads and mutations, so a delayed listThreads reply cannot overwrite a newer off-record toggle or refresh. */
   let threadsSeq = 0
+  /** Incremented only on resetDirectory() so in-flight mutations from a previous person never pollute a new session while concurrent same-person mutations both apply. */
+  let resetEpoch = 0
 
   let onDepartHook: (() => Promise<void>) | null = null
   function registerDepartHook(hook: () => Promise<void>) {
@@ -248,6 +250,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
         byId.set(room.folderId, { id: room.folderId, name: room.folderName })
       }
     }
+    foldersSeq++
     folders.value = [...byId.values()]
     // Only an answer that came back says the open room is gone (a failed read throws above and leaves everything as it was).
     // An archived room is still listed, so it stays. Whoever left or deleted it themselves has their own toast; anyone else
@@ -371,19 +374,23 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   async function createFolder(name: string): Promise<ChatFolder> {
+    const epoch = resetEpoch
     const res = await chatApi.createChatFolder(name)
+    const created: ChatFolder = { id: res.id, name: res.name }
+    if (epoch !== resetEpoch) return created
     directorySeq++
     foldersSeq++
-    const created: ChatFolder = { id: res.id, name: res.name }
     folders.value = [...folders.value.filter((f) => f.id !== created.id), created]
     return created
   }
 
   async function renameFolder(folderId: string, name: string): Promise<ChatFolder> {
+    const epoch = resetEpoch
     const res = await chatApi.renameChatFolder(folderId, name)
+    const updated: ChatFolder = { id: res.id, name: res.name }
+    if (epoch !== resetEpoch) return updated
     directorySeq++
     foldersSeq++
-    const updated: ChatFolder = { id: res.id, name: res.name }
     const exists = folders.value.some((f) => f.id === updated.id)
     folders.value = exists
       ? folders.value.map((f) => (f.id === updated.id ? updated : f))
@@ -395,7 +402,9 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   async function deleteFolder(folderId: string): Promise<void> {
+    const epoch = resetEpoch
     await chatApi.deleteChatFolder(folderId)
+    if (epoch !== resetEpoch) return
     directorySeq++
     foldersSeq++
     folders.value = folders.value.filter((f) => f.id !== folderId)
@@ -405,8 +414,10 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   async function setRoomPinned(roomId: string, pinned: boolean): Promise<void> {
+    const epoch = resetEpoch
     if (pinned) await chatApi.pinRoom(roomId)
     else await chatApi.unpinRoom(roomId)
+    if (epoch !== resetEpoch) return
     directorySeq++
     rooms.value = rooms.value
       .map((r) => (r.id === roomId ? { ...r, pinnedAt: pinned ? (r.pinnedAt ?? new Date().toISOString()) : null } : r))
@@ -414,16 +425,20 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   async function assignRoomFolder(roomId: string, folderId: string | null): Promise<void> {
+    const epoch = resetEpoch
     if (folderId) await chatApi.setRoomFolder(roomId, folderId)
     else await chatApi.clearRoomFolder(roomId)
+    if (epoch !== resetEpoch) return
     directorySeq++
     const folderName = folderId ? (folders.value.find((f) => f.id === folderId)?.name ?? null) : null
     rooms.value = rooms.value.map((r) => (r.id === roomId ? { ...r, folderId, folderName } : r))
   }
 
   async function setThreadPinned(threadId: string, pinned: boolean): Promise<void> {
+    const epoch = resetEpoch
     if (pinned) await chatApi.pinThread(threadId)
     else await chatApi.unpinThread(threadId)
+    if (epoch !== resetEpoch) return
     threadsSeq++
     threads.value = threads.value.map((t) =>
       t.id === threadId ? { ...t, pinnedAt: pinned ? (t.pinnedAt ?? new Date().toISOString()) : null } : t,
@@ -431,6 +446,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   function resetDirectory() {
+    resetEpoch++
     directorySeq++
     foldersSeq++
     threadsSeq++

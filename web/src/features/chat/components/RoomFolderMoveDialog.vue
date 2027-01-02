@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, Folder, FolderPlus } from '@lucide/vue'
-import { computed, shallowRef } from 'vue'
+import { shallowRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { Button } from '@/shared/ui/button'
@@ -23,14 +23,10 @@ const chat = useChat()
 const busy = shallowRef(false)
 const creatingFolder = shallowRef(false)
 
-const knownFolder = computed(() =>
-  Boolean(props.room.folderId && chat.sortedFolders.some((f) => f.id === props.room.folderId)),
-)
-
 async function pickFolder(folder: ChatFolder | null) {
   if (busy.value) return
   const targetId = folder?.id ?? null
-  const currentId = knownFolder.value ? (props.room.folderId ?? null) : null
+  const currentId = props.room.folderId ?? null
   if (targetId === currentId) {
     open.value = false
     return
@@ -62,11 +58,11 @@ async function pickFolder(folder: ChatFolder | null) {
           type="button"
           class="flex min-h-11 w-full items-center gap-3 rounded-xl border bg-card px-3.5 py-2 text-left text-sm font-semibold transition-colors hover:bg-muted/60 disabled:opacity-50"
           :disabled="busy"
-          :aria-pressed="!knownFolder"
+          :aria-pressed="!room.folderId"
           @click="pickFolder(null)"
         >
           <span class="min-w-0 flex-1 truncate">No folder</span>
-          <Check v-if="!knownFolder" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+          <Check v-if="!room.folderId" class="size-4 shrink-0 text-primary" aria-hidden="true" />
         </button>
 
         <button

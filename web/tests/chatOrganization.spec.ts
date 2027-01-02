@@ -396,4 +396,175 @@ describe('chat organization (G6)', () => {
     const mainLabels = [...mainMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((e) => e.textContent?.trim())
     expect(mainLabels).not.toContain('Pin thread')
   })
+
+  it('supports pin/unpin, move, remove, and new folder from the room row Organize menu', async () => {
+    const { calls } = stubFetch({
+      'PUT /api/rooms/r1/pin': { status: 204 },
+      'DELETE /api/rooms/r1/pin': { status: 204 },
+      'PUT /api/rooms/r1/folder': { status: 204 },
+      'DELETE /api/rooms/r1/folder': { status: 204 },
+    })
+    const { pinia, chat } = setupPinia([{ id: 'f1', name: 'Work' }])
+    chat.rooms = [room('r1', { name: 'Kitchen' })]
+    const w = mount(RoomList, { global: { plugins: [pinia] }, attachTo: document.body })
+    wrappers.push(w)
+
+    const clickMenuItem = async (label: string) => {
+      const menu = await openedMenu(async () => {
+        await w.get('[data-room-organize-trigger]').trigger('click')
+        await flushPromises()
+      })
+      const item = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (el) => el.textContent?.trim() === label,
+      )!
+      item.click()
+      await flushPromises()
+    }
+
+    await clickMenuItem('Pin room')
+    expect(chat.rooms[0]!.pinnedAt).toBeTruthy()
+    await clickMenuItem('Unpin room')
+    expect(chat.rooms[0]!.pinnedAt).toBeNull()
+    await clickMenuItem('Work')
+    expect(chat.rooms[0]!.folderId).toBe('f1')
+    expect(chat.rooms[0]!.folderName).toBe('Work')
+    await clickMenuItem('Remove from folder')
+    expect(chat.rooms[0]!.folderId).toBeNull()
+    expect(chat.rooms[0]!.folderName).toBeNull()
+
+    await clickMenuItem('New folder…')
+    expect(dialog()?.textContent).toContain('New folder')
+    expect(calls).toEqual([
+      'PUT /api/rooms/r1/pin',
+      'DELETE /api/rooms/r1/pin',
+      'PUT /api/rooms/r1/folder',
+      'DELETE /api/rooms/r1/folder',
+    ])
+  })
+
+  it('persists Pinned section collapse state and displays unread badge when collapsed', async () => {
+    const { pinia, chat } = setupPinia([])
+    chat.rooms = [
+      room('r1', { name: 'Pinned A', pinnedAt: '2026-11-12T08:00:00Z', unreadCount: 2 }),
+      room('r2', { name: 'Pinned B', pinnedAt: '2026-11-12T09:00:00Z', unreadCount: 3 }),
+    ]
+    const w = mount(RoomList, { global: { plugins: [pinia] }, attachTo: document.body })
+    wrappers.push(w)
+
+    const pinned = w.get('[data-pinned-rooms-section]')
+    expect(pinned.find('[data-section-unread]').exists()).toBe(false)
+
+    await w.get('[data-section-toggle="pinned"]').trigger('click')
+    expect(pinned.text()).not.toContain('Pinned A')
+    expect(pinned.get('[data-section-unread]').text()).toBe('5')
+    expect(JSON.parse(localStorage.getItem('meshstead.sidebar.collapsed')!)).toEqual({
+      agents: false,
+      people: false,
+      shared: false,
+      pinned: true,
+    })
+
+    const w2 = mount(RoomList, { global: { plugins: [pinia] }, attachTo: document.body })
+    wrappers.push(w2)
+    expect(w2.get('[data-pinned-rooms-section]').text()).not.toContain('Pinned A')
+    expect(w2.get('[data-pinned-rooms-section] [data-section-unread]').text()).toBe('5')
+  })
+
+  it('sends DELETE /folder when clearing a dangling folderId via No folder in RoomFolderMoveDialog', async () => {
+    const { calls } = stubFetch({ 'DELETE /api/rooms/r1/folder': { status: 204 } })
+    const { pinia, chat } = setupPinia([{ id: 'f1', name: 'Work' }])
+    const dangling = room('r1', { name: 'Orphan', folderId: 'deleted-folder', folderName: 'Gone' })
+    chat.rooms = [dangling]
+
+    const w = mount(RoomFolderMoveDialog, {
+      props: { open: true, room: dangling },
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    })
+    wrappers.push(w)
+    await flushPromises()
+
+    const noFolderBtn = dialogButton(dialog()!, 'No folder')
+    expect(noFolderBtn.getAttribute('aria-pressed')).toBe('false')
+    noFolderBtn.click()
+    await flushPromises()
+
+    expect(calls).toEqual(['DELETE /api/rooms/r1/folder'])
+    expect(chat.rooms[0]!.folderId).toBeNull()
+    expect(chat.rooms[0]!.folderName).toBeNull()
+    expect(w.emitted('update:open')).toContainEqual([false])
+  })
+
+  it('drops stale in-flight mutations after person switch and prevents stale loadFolders from overwriting merged labels', async () => {
+    const pending: Array<{ key: string; resolve: (reply: Reply) => void }> = []
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      const key = `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}${url.search}`
+      return new Promise<Response>((resolve) => {
+        pending.push({
+          key,
+          resolve: (reply) =>
+            resolve(
+              new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
+                status: reply.status,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            ),
+        })
+      })
+    }))
+
+    const { session, chat } = setupPinia([{ id: 'f-alice', name: 'Alice Folder' }], 'p-alice')
+    chat.rooms = [room('r-alice', { name: 'Alice Room' })]
+    chat.threads = [thread('t-alice', { title: 'Alice Thread' })]
+
+    // Start in-flight mutations for Alice.
+    const createPromise = chat.createFolder('Alice New')
+    const pinRoomPromise = chat.setRoomPinned('r-alice', true)
+    const pinThreadPromise = chat.setThreadPinned('t-alice', true)
+
+    // Switch to Bob (triggers reset() -> resetDirectory()).
+    session.me = {
+      personId: 'p-bob',
+      displayName: 'Bob',
+      role: 'Member',
+      orgName: 'Home',
+      chatFolders: [{ id: 'f-bob', name: 'Bob Folder' }],
+    }
+    await nextTick()
+    chat.rooms = [room('r-bob', { name: 'Bob Room' })]
+    chat.threads = [thread('t-bob', { title: 'Bob Thread' })]
+
+    // Resolve Alice's stale mutations after switch.
+    pending.find((p) => p.key === 'POST /api/me/chat-folders')!.resolve({
+      status: 201,
+      body: { id: 'f-alice-new', name: 'Alice New' },
+    })
+    pending.find((p) => p.key === 'PUT /api/rooms/r-alice/pin')!.resolve({ status: 204 })
+    pending.find((p) => p.key === 'PUT /api/threads/t-alice/pin')!.resolve({ status: 204 })
+    await Promise.all([createPromise, pinRoomPromise, pinThreadPromise])
+
+    expect(chat.sortedFolders).toEqual([{ id: 'f-bob', name: 'Bob Folder' }])
+    expect(chat.rooms).toEqual([room('r-bob', { name: 'Bob Room' })])
+    expect(chat.threads).toEqual([thread('t-bob', { title: 'Bob Thread' })])
+
+    // Stale in-flight loadFolders() must not overwrite labels merged by a newer loadDirectory().
+    pending.length = 0
+    const staleFoldersPromise = chat.loadFolders()
+    const dirPromise = chat.loadDirectory()
+    pending.find((p) => p.key === 'GET /api/rooms')!.resolve({
+      status: 200,
+      body: [room('r-bob', { folderId: 'f-bob', folderName: 'Bob Renamed' })],
+    })
+    pending.find((p) => p.key === 'GET /api/people')!.resolve({ status: 200, body: [] })
+    pending.find((p) => p.key === 'GET /api/agents')!.resolve({ status: 200, body: [] })
+    await dirPromise
+
+    pending.find((p) => p.key === 'GET /api/me/chat-folders')!.resolve({
+      status: 200,
+      body: [{ id: 'f-bob', name: 'Bob Folder' }],
+    })
+    await staleFoldersPromise
+    expect(chat.sortedFolders).toEqual([{ id: 'f-bob', name: 'Bob Renamed' }])
+  })
 })
