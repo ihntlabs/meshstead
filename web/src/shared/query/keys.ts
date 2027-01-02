@@ -128,6 +128,12 @@ export const keys = {
     names: () => ['providers', 'names'] as const,
     /** Auto-discovered local Ollama / LM Studio runtimes. */
     localDiscovery: () => ['providers', 'local-discovery'] as const,
+    /** The models a provider offers, shared by agent and skill-review pickers. */
+    models: (provider: string) => ['providers', 'models', provider] as const,
+    /** Installed Ollama models and reference metadata for one provider. */
+    ollamaModels: (provider: string) => ['providers', 'ollama-models', provider] as const,
+    /** Active and recent Ollama model pulls for one provider. */
+    ollamaPulls: (provider: string) => ['providers', 'ollama-pulls', provider] as const,
   },
   search: {
     /** The org's web search setting, for the Providers page's card. */

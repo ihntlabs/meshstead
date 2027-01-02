@@ -12,10 +12,12 @@ const props = defineProps<{
   busy: boolean
   signingIn: boolean
   testing: boolean
+  showManageModels?: boolean
   testResult?: TestProviderResult
 }>()
 
 const emit = defineEmits<{
+  manageModels: [provider: ProviderSetting]
   test: [provider: ProviderSetting]
   edit: [provider: ProviderSetting]
   remove: [name: string]
@@ -46,7 +48,7 @@ const subtitle = computed(() => {
 
 <template>
   <Card :data-provider-card="provider.name">
-    <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <CardHeader class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
       <div class="min-w-0 space-y-1">
         <div class="flex flex-wrap items-center gap-2">
           <CardTitle class="text-base">{{ provider.name }}</CardTitle>
@@ -55,7 +57,19 @@ const subtitle = computed(() => {
         </div>
         <CardDescription class="truncate sm:whitespace-normal">{{ subtitle }}</CardDescription>
       </div>
-      <div class="flex shrink-0 flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2 md:shrink-0">
+        <Button
+          v-if="showManageModels"
+          type="button"
+          variant="outline"
+          size="sm"
+          data-manage-ollama-models
+          class="pointer-coarse:min-h-11"
+          :disabled="signingIn"
+          @click="emit('manageModels', provider)"
+        >
+          Models
+        </Button>
         <Button
           v-if="provider.kind !== 'chatgpt-account'"
           type="button"

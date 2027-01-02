@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -14,14 +14,24 @@ import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import {
-  cancelChatGptSignIn, deleteProvider, listProviderSettings, pollChatGptSignIn,
-  saveProvider, startChatGptSignIn, testAdminProvider,
+  deleteProvider, listProviderSettings, saveProvider, testAdminProvider,
   type DiscoveredLocalRuntime, type ProviderSetting, type TestProviderResult,
 } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import LocalProviderDiscoveryCard from '../components/LocalProviderDiscoveryCard.vue'
 import ProviderSummaryCard from '../components/ProviderSummaryCard.vue'
-import { DEFAULT_NEW_PRESET_ID, presetForProvider, providerKindLabel, providerPresets, suggestedName, type ProviderPreset } from '../providerPresets'
+import { useChatGptSignIn } from '../composables/useChatGptSignIn'
+import {
+  DEFAULT_NEW_PRESET_ID,
+  isOllamaCandidateProvider,
+  presetForProvider,
+  providerKindLabel,
+  providerPresets,
+  suggestedName,
+  type ProviderPreset,
+} from '../providerPresets'
+
+const OllamaModelsDialog = defineAsyncComponent(() => import('../components/OllamaModelsDialog.vue'))
 
 const queryClient = useQueryClient()
 const list = useQuery({ queryKey: keys.providers.all(), queryFn: listProviderSettings })
@@ -35,8 +45,10 @@ const form = ref({ name: '', baseUrl: '', key: '' })
 const testResult = shallowRef<TestProviderResult | null>(null)
 const cardTestResults = ref<Record<string, TestProviderResult>>({})
 const testingProviderName = ref<string | null>(null)
+const managingModelsName = shallowRef<string | null>(null)
 
 const selectedProvider = computed(() => providers.value.find((p) => p.name === selected.value) ?? null)
+const managingModelsProvider = computed(() => providers.value.find((p) => p.name === managingModelsName.value) ?? null)
 const isNew = computed(() => selected.value === null)
 const locked = computed(() => selectedProvider.value?.source === 'config')
 const chosen = computed(() => providerPresets.find((p) => p.id === preset.value) ?? providerPresets[0]!)
@@ -47,6 +59,12 @@ const isChatGpt = computed(() => effectiveKind.value === 'chatgpt-account')
 const isHostedPreset = computed(() => !isChatGpt.value && chosen.value.group === 'hosted')
 const hasChatGpt = computed(() => providers.value.some((p) => p.kind === 'chatgpt-account'))
 const account = computed(() => selectedProvider.value?.account ?? null)
+
+watch(managingModelsProvider, (provider) => {
+  if (managingModelsName.value !== null && provider === null) {
+    managingModelsName.value = null
+  }
+})
 
 const groups: { label: string; items: ProviderPreset[] }[] = [
   { label: 'Hosted', items: providerPresets.filter((p) => p.group === 'hosted') },
@@ -62,6 +80,26 @@ const nameTaken = computed(() => {
 const kindLabel = computed(() => (selectedProvider.value ? providerKindLabel(selectedProvider.value) : null))
 const plan = computed(() => (account.value?.plan ? account.value.plan.charAt(0).toUpperCase() + account.value.plan.slice(1) : null))
 const keyPlaceholder = computed(() => (!selectedProvider.value?.keySet ? '' : selectedProvider.value.keyLast4 ? `•••• ${selectedProvider.value.keyLast4}` : '••••'))
+
+const {
+  pending,
+  signInNote,
+  expired,
+  starting,
+  signingIn,
+  signIn: startSignIn,
+  cancelSignIn,
+} = useChatGptSignIn({
+  onCompleted: async (providerName) => {
+    await queryClient.refetchQueries({ queryKey: keys.providers.root() })
+    const saved = providers.value.find((x) => x.name === providerName)
+    if (saved) openEdit(saved)
+  },
+})
+
+function signIn() {
+  void startSignIn(form.value.name, isNew.value, isNew.value && (nameTaken.value || !listed.value))
+}
 
 function choosePreset(id: string) {
   const next = providerPresets.find((p) => p.id === id)
@@ -100,61 +138,6 @@ watch(() => list.data.value, (settings) => {
   initialized.value = true
   if (settings.length === 0) openNew()
 }, { immediate: true })
-
-const pending = ref<{ name: string; id: string; userCode: string; url: string } | null>(null)
-const signInNote = ref<string | null>(null)
-const expired = ref(false)
-const starting = ref(false)
-let timer: ReturnType<typeof setInterval> | null = null
-const signingIn = computed(() => starting.value || pending.value !== null)
-
-function stopPolling() {
-  if (timer !== null) clearInterval(timer)
-  timer = null
-}
-onBeforeUnmount(stopPolling)
-
-async function signIn() {
-  if (isNew.value && (nameTaken.value || !listed.value)) return
-  const name = form.value.name.trim()
-  signInNote.value = null; expired.value = false; starting.value = true
-  try {
-    const started = await startChatGptSignIn(name, isNew.value)
-    pending.value = { name, id: started.signInId, userCode: started.userCode, url: started.verificationUrl }
-    stopPolling(); timer = setInterval(check, 5000)
-  } catch (e) {
-    signInNote.value = e instanceof ApiError ? e.message : 'The sign-in could not be started.'
-  } finally {
-    starting.value = false
-  }
-}
-
-async function check() {
-  const p = pending.value
-  if (!p) return
-  try {
-    const answer = await pollChatGptSignIn(p.name, p.id)
-    if (pending.value !== p || answer.state === 'waiting') return
-    stopPolling(); pending.value = null
-    if (answer.state === 'expired') expired.value = true
-    else if (answer.state === 'refused') signInNote.value = answer.title ?? 'The sign-in was refused.'
-    else {
-      await queryClient.refetchQueries({ queryKey: keys.providers.root() })
-      const saved = providers.value.find((x) => x.name === p.name)
-      if (saved) openEdit(saved)
-    }
-  } catch (e) {
-    if (pending.value !== p) return
-    stopPolling(); pending.value = null
-    signInNote.value = e instanceof ApiError ? e.message : 'The sign-in stopped.'
-  }
-}
-
-async function cancelSignIn() {
-  const p = pending.value
-  stopPolling(); pending.value = null
-  if (p) await cancelChatGptSignIn(p.name, p.id).catch(() => undefined)
-}
 
 const testMutation = useMutation({
   mutationFn: () => testAdminProvider({
@@ -199,6 +182,7 @@ const remove = useMutation({
   onSuccess: async (_res, removedName) => {
     confirmingRemoveProvider.value = null
     if (selected.value === removedName) closeEditor()
+    if (managingModelsName.value === removedName) managingModelsName.value = null
     await queryClient.refetchQueries({ queryKey: keys.providers.root() })
     if (providers.value.length === 0) openNew()
   },
@@ -215,7 +199,7 @@ const error = computed(() => {
 })
 
 function submit() {
-  if (isChatGpt.value) { if (!pending.value) void signIn(); return }
+  if (isChatGpt.value) { if (!pending.value) signIn(); return }
   if (isNew.value && (nameTaken.value || !listed.value)) return
   save.mutate({ name: form.value.name.trim(), kind: effectiveKind.value, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key, create: isNew.value })
 }
@@ -264,7 +248,9 @@ function applyDiscoveredRuntime(runtime: DiscoveredLocalRuntime) {
         :busy="busy"
         :signing-in="signingIn"
         :testing="testingProviderName === p.name"
+        :show-manage-models="isOllamaCandidateProvider(p)"
         :test-result="cardTestResults[p.name]"
+        @manage-models="managingModelsName = $event.name"
         @test="testSavedProvider"
         @edit="openEdit"
         @remove="confirmingRemoveProvider = $event"
@@ -394,6 +380,13 @@ function applyDiscoveredRuntime(runtime: DiscoveredLocalRuntime) {
       confirm-label="Remove provider" confirming-label="Removing…" confirm-test-id="confirm-remove-provider" :busy="isRemoving"
       @update:open="(open) => { if (!open) confirmingRemoveProvider = null }"
       @confirm="confirmingRemoveProvider && remove.mutate(confirmingRemoveProvider)"
+    />
+
+    <OllamaModelsDialog
+      v-if="managingModelsProvider !== null"
+      :provider="managingModelsProvider"
+      :open="true"
+      @update:open="(open) => { if (!open) managingModelsName = null }"
     />
   </AdminPage>
 </template>
