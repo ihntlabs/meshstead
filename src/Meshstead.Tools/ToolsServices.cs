@@ -306,6 +306,7 @@ public static class ToolsServices
 
         // Read-only advisor tool (PR B): host registers real AdvisorService in Meshstead.Agent.
         services.TryAddSingleton<IAdvisorService, NoAdvisorService>();
+        services.TryAddSingleton<Meshstead.Orgs.ISpendCapEnforcer>(Meshstead.Orgs.NoSpendCapEnforcer.Instance);
         services.AddSingleton<ITool, AskAdvisorTool>();
 
         // Kanban work boards & cards (Phase 4b).

@@ -85,6 +85,20 @@ public class StoredEnumTests
     public void room_kind_numbers_never_change(RoomKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
+    [InlineData(RoomEventKind.Created, 0)] // RoomAudit, RoomNotice
+    [InlineData(RoomEventKind.OwnerChanged, 1)]
+    [InlineData(RoomEventKind.Archived, 2)]
+    [InlineData(RoomEventKind.Restored, 3)]
+    [InlineData(RoomEventKind.AdminJoined, 4)]
+    [InlineData(RoomEventKind.Renamed, 5)]
+    [InlineData(RoomEventKind.PeopleChanged, 6)]
+    [InlineData(RoomEventKind.AgentsChanged, 7)]
+    [InlineData(RoomEventKind.Deleted, 8)]
+    [InlineData(RoomEventKind.MachineReset, 9)]
+    [InlineData(RoomEventKind.RetentionChanged, 10)]
+    public void room_event_kind_numbers_never_change(RoomEventKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
     [InlineData(OrgRole.Admin, 0)] // Person
     [InlineData(OrgRole.Member, 1)]
     public void org_role_numbers_never_change(OrgRole value, int stored) => ((int)value).ShouldBe(stored);
@@ -138,6 +152,8 @@ public class StoredEnumTests
     [InlineData(FallbackReason.VerificationFailed, 7)]
     [InlineData(FallbackReason.ContextOverflow, 8)]
     [InlineData(FallbackReason.ClassifiedComplex, 9)]
+    [InlineData(FallbackReason.ManualEscalation, 10)]
+    [InlineData(FallbackReason.SpendCap, 11)]
     public void fallback_reason_numbers_never_change(FallbackReason value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
@@ -154,9 +170,10 @@ public class StoredEnumTests
     [InlineData(OrgAuditKind.ToolOutputRetentionUpdated, 20)]
     [InlineData(OrgAuditKind.PersonErased, 21)]
     [InlineData(OrgAuditKind.AuditRetentionUpdated, 22)]
-    [InlineData(OrgAuditKind.OllamaModelPullStarted, 23)]
-    [InlineData(OrgAuditKind.OllamaModelPullCancelled, 24)]
-    [InlineData(OrgAuditKind.OllamaModelRemoved, 25)]
+    [InlineData(OrgAuditKind.PersonTotpReset, 23)]
+    [InlineData(OrgAuditKind.OllamaModelPullStarted, 24)]
+    [InlineData(OrgAuditKind.OllamaModelPullCancelled, 25)]
+    [InlineData(OrgAuditKind.OllamaModelRemoved, 26)]
     public void org_audit_kind_numbers_never_change(OrgAuditKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]

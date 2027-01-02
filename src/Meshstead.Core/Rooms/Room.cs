@@ -56,11 +56,21 @@ public sealed class Room
     /// </summary>
     public bool OpenToGroup { get; set; }
 
+    public const int DefaultChatRetentionDays = 0;
+    public const int MinChatRetentionDays = 1;
+    public const int MaxChatRetentionDays = 3650;
+
     /// <summary>
     /// When true on a shared room (the default), room members may use thread auto-approve (YOLO) on their own
     /// <c>@mention</c> turns in this room. Set false to lock down a sensitive shared room so every approval card asks.
     /// </summary>
     public bool AllowMemberYolo { get; set; } = true;
+
+    /// <summary>
+    /// Days before messages and inactive threads in this room are automatically deleted by the daily retention sweep.
+    /// <c>0</c> (<see cref="DefaultChatRetentionDays"/>) keeps chat history indefinitely.
+    /// </summary>
+    public int ChatRetentionDays { get; set; }
 
     public bool Archived => ArchivedAt is not null;
     public bool Gone => DeletingAt is not null;

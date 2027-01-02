@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, FolderOpen, ListChecks, MessageSquareText, Monitor, Search, Users } from '@lucide/vue'
+import { ArrowLeft, Clock, FolderOpen, ListChecks, MessageSquareText, Monitor, Search, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, defineAsyncComponent, onWatcherCleanup, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -26,6 +26,7 @@ import PromptCachePill from '../components/PromptCachePill.vue'
 import RoomMembersPanel from '../components/RoomMembersPanel.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
+import RoomRetentionDialog from '../components/RoomRetentionDialog.vue'
 import ThreadList from '../components/ThreadList.vue'
 import WorkspaceSwitcherPill from '../components/WorkspaceSwitcherPill.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
@@ -284,11 +285,22 @@ const directPeerId = computed(() =>
   chat.currentRoom?.kind === 'Direct' ? chat.currentRoom.people.find((id) => id !== session.me?.personId) : undefined,
 )
 const directPeerPresence = computed(() => chat.presenceOf(directPeerId.value))
+const retentionDialogOpen = ref(false)
+const retentionDays = computed(() => chat.currentRoom?.chatRetentionDays ?? 0)
+const retentionDaysLabel = computed(() => `${retentionDays.value} ${retentionDays.value === 1 ? 'day' : 'days'}`)
+const retentionTooltip = computed(() => `Messages and inactive threads older than ${retentionDaysLabel.value} are automatically deleted during the daily sweep.`)
+const canEditRetention = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.archivedAt !== null) return false
+  if (room.kind === 'Shared') return room.canManage
+  const me = session.me?.personId ?? null
+  return me !== null && room.people.includes(me)
+})
 const subtitle = computed(() => {
   const room = chat.currentRoom
   if (!room) return ''
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} responding`
-  if (room.kind === 'Private') return 'Agent'
+  if (room.kind === 'Private') return 'Private'
   if (room.kind === 'Direct') {
     if (directPeerPresence.value === 'online') return 'Online'
     if (directPeerPresence.value === 'away') return 'Away'
@@ -332,7 +344,7 @@ const subtitle = computed(() => {
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
           <h1 class="min-w-0 flex-1 truncate font-serif text-xl font-semibold tracking-[-0.01em]">{{ chat.currentRoom?.name }}</h1>
           <!-- Keyed: a question it has open is about that room, and goes with it. -->
-          <RoomMenu v-if="chat.currentRoom?.kind === 'Shared' || chat.currentRoom?.kind === 'Direct'" :key="chat.currentRoom.id" :room="chat.currentRoom" />
+          <RoomMenu v-if="chat.currentRoom" :key="chat.currentRoom.id" :room="chat.currentRoom" />
           <NavButton />
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -405,6 +417,26 @@ const subtitle = computed(() => {
               Shared memory
             </span>
           </div>
+          <button
+            v-if="retentionDays > 0 && canEditRetention"
+            type="button"
+            data-room-retention-pill
+            :title="retentionTooltip"
+            class="hidden shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground pointer-coarse:min-h-11 @[44rem]:inline-flex"
+            @click="retentionDialogOpen = true"
+          >
+            <Clock class="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Retention: {{ retentionDaysLabel }}</span>
+          </button>
+          <span
+            v-else-if="retentionDays > 0"
+            data-room-retention-pill
+            :title="retentionTooltip"
+            class="hidden shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground @[44rem]:inline-flex"
+          >
+            <Clock class="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Retention: {{ retentionDaysLabel }}</span>
+          </span>
           <Button
             v-if="!showDockedThreads && isSharedRoom"
             variant="ghost"
@@ -511,11 +543,32 @@ const subtitle = computed(() => {
             <ChatMenu
               :key="`header-thread-${chat.currentThread.id}`"
               :thread="chat.currentThread"
+              :wide="wide"
               @hidden="router.replace(`/rooms/${roomId}`)"
             />
           </div>
           <NavButton class="shrink-0" />
         </header>
+        <button
+          v-if="retentionDays > 0 && canEditRetention"
+          type="button"
+          data-room-retention-mobile-bar
+          :title="retentionTooltip"
+          class="flex w-full items-center gap-1.5 border-b border-border/70 bg-muted/60 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground pointer-coarse:min-h-11 @[44rem]:hidden"
+          @click="retentionDialogOpen = true"
+        >
+          <Clock class="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Auto-deletes after {{ retentionDaysLabel }}</span>
+        </button>
+        <div
+          v-else-if="retentionDays > 0"
+          data-room-retention-mobile-bar
+          :title="retentionTooltip"
+          class="flex w-full items-center gap-1.5 border-b border-border/70 bg-muted/60 px-3 py-1.5 text-xs text-muted-foreground @[44rem]:hidden"
+        >
+          <Clock class="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Auto-deletes after {{ retentionDaysLabel }}</span>
+        </div>
         <div
           v-if="currentPrivateAgent?.runtime === 'ExternalAcp' || currentPrivateAgent?.runtime === 'ExternalA2a'"
           data-bridged-agent-bar
@@ -530,7 +583,7 @@ const subtitle = computed(() => {
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
         <Conversation ref="conversationEl" @send="handleSend" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>
-            <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
+            <RoomNotices v-if="(chat.currentRoom?.kind === 'Shared' || chat.currentRoom?.kind === 'Direct') && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
           </template>
         </Conversation>
       </section>
@@ -602,5 +655,6 @@ const subtitle = computed(() => {
       @confirm="(mins) => applyComposerYolo(true, `Auto-approve on for ${mins === 60 ? '1 hour' : '8 hours'}.`, mins)"
       @cancel="confirmingYolo = false"
     />
+    <RoomRetentionDialog v-if="chat.currentRoom" v-model:open="retentionDialogOpen" :room="chat.currentRoom" />
   </AppShell>
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useLocalStorage } from '@vueuse/core'
-import { ArrowRight, CornerUpLeft, Sparkles, X } from '@lucide/vue'
+import { ArrowRight, CornerUpLeft, GitBranch, Sparkles, X } from '@lucide/vue'
 import { computed } from 'vue'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import { Button } from '@/shared/ui/button'
@@ -14,7 +14,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  selectThread: [threadId: string]
+  selectThread: [threadId: string, focusMessageId?: string | null]
   continueThread: []
 }>()
 
@@ -32,6 +32,12 @@ const childThread = computed(() =>
     : null,
 )
 
+const branchedParent = computed(() =>
+  props.thread.branchedFromThreadId
+    ? props.threads.find((t) => t.id === props.thread.branchedFromThreadId) ?? null
+    : null,
+)
+
 const showSuggestion = computed(
   () =>
     (props.thread.compactionCount ?? 0) >= 2
@@ -42,7 +48,12 @@ const showSuggestion = computed(
 )
 
 const hasAny = computed(() =>
-  Boolean(props.thread.continuedFromThreadId || props.thread.continuedToThreadId || showSuggestion.value),
+  Boolean(
+    props.thread.branchedFromThreadId
+    || props.thread.continuedFromThreadId
+    || props.thread.continuedToThreadId
+    || showSuggestion.value,
+  ),
 )
 
 function dismissSuggestion() {
@@ -54,6 +65,26 @@ function dismissSuggestion() {
 
 <template>
   <div v-if="hasAny" class="mb-4 flex flex-col gap-2">
+    <div
+      v-if="thread.branchedFromThreadId"
+      data-branched-from-banner
+      class="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/70 bg-muted/50 px-3 py-2 text-xs text-muted-foreground"
+    >
+      <GitBranch class="size-3.5 shrink-0" aria-hidden="true" />
+      <span>Branched from</span>
+      <button
+        v-if="branchedParent"
+        type="button"
+        class="inline-flex min-w-0 max-w-full items-center text-left font-medium break-words text-primary underline-offset-4 hover:underline pointer-coarse:min-h-11"
+        @click="emit('selectThread', branchedParent.id, thread.branchedFromMessageId ?? null)"
+      >
+        {{ plainTitle(branchedParent.title) }}
+      </button>
+      <span v-else class="min-w-0 max-w-full font-medium break-words text-muted-foreground">
+        {{ plainTitle(thread.branchedFromTitle ?? 'previous thread') }}
+      </span>
+    </div>
+
     <div
       v-if="thread.continuedFromThreadId"
       data-continued-from-banner

@@ -52,11 +52,13 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     public enum Route
     {
         PutName, PutAgents, PutOwner, PutPeople, PutOpenToOrg, PutAllowMemberYolo, PostArchive, PostRestore, DeleteRoom,
-        PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PutHidden, DeleteHidden, DeleteThread,
+        PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PostBranchThread, PostRegenerateTurn, PostEditAndResend, PutHidden, DeleteHidden, DeleteThread,
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
         GetMailCalConfigRequests, PostMailCalConfigRequestCancel, GetEgressApprovals, PostEgressApprovalDecide,
         GetBrowserSession, PostSaveBrowserSession, PostStartBrowserRecording, PostStopBrowserRecording,
-        GetRoomWorkspaceBinding, PutRoomWorkspaceBinding,
+        GetRoomWorkspaceBinding, PutRoomWorkspaceBinding, PutRoomRetention,
+        PutRoomPin, DeleteRoomPin, PutRoomFolder, DeleteRoomFolder,
+        PutThreadPin, DeleteThreadPin, PutChatFolder, DeleteChatFolder,
     }
 
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom }
@@ -65,7 +67,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PutOpenToOrg, Route.PutAllowMemberYolo, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
 
     private static readonly Route[] MemberWrites =
-        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PostStopTurn, Route.PostRetryTurn, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
+        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PostStopTurn, Route.PostRetryTurn, Route.PostBranchThread, Route.PostRegenerateTurn, Route.PostEditAndResend, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread,
+            Route.PutRoomPin, Route.DeleteRoomPin, Route.PutRoomFolder, Route.DeleteRoomFolder, Route.PutThreadPin, Route.DeleteThreadPin];
 
     public static TheoryData<Route, Caller, int> Refusals()
     {
@@ -95,6 +98,10 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.GetRoomWorkspaceBinding, Caller.Outsider, 404);
         rows.Add(Route.PutRoomWorkspaceBinding, Caller.Outsider, 404);
         rows.Add(Route.PutRoomWorkspaceBinding, Caller.Member, 403);
+        rows.Add(Route.PutRoomRetention, Caller.Outsider, 404);
+        rows.Add(Route.PutRoomRetention, Caller.Member, 403);
+        rows.Add(Route.PutChatFolder, Caller.Outsider, 404);
+        rows.Add(Route.DeleteChatFolder, Caller.Outsider, 404);
         return rows;
     }
 
@@ -130,6 +137,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
             case Route.PostStopTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/stop"); break;
             case Route.PostRetryTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/retry"); break;
+            case Route.PostBranchThread: s.Post.Json(new { messageId = Guid.NewGuid(), title = new string('t', 201) }).ToUrl($"/api/threads/{thread}/branch"); break;
+            case Route.PostRegenerateTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/regenerate"); break;
+            case Route.PostEditAndResend: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages/{Guid.NewGuid()}/resend"); break;
             case Route.GetRunningTurns: s.Get.Url($"/api/threads/{thread}/turns/running"); break;
             case Route.GetThreadActivity: s.Get.Url($"/api/threads/{thread}/activity"); break;
             case Route.GetMailCalConfigRequests: s.Get.Url($"/api/threads/{thread}/mail-cal-config-requests"); break;
@@ -142,9 +152,18 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostStopBrowserRecording: s.Post.Json(new { agent = "" }).ToUrl($"/api/threads/{thread}/screen/recording/stop"); break;
             case Route.GetRoomWorkspaceBinding: s.Get.Url($"/api/rooms/{room}/workspace-binding"); break;
             case Route.PutRoomWorkspaceBinding: s.Put.Json(new { targetKind = "invalid_kind" }).ToUrl($"/api/rooms/{room}/workspace-binding"); break;
+            case Route.PutRoomRetention: s.Put.Json(new { }).ToUrl($"/api/rooms/{room}/retention"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteThread: s.Delete.Url($"/api/threads/{thread}"); break;
+            case Route.PutRoomPin: s.Put.Url($"/api/rooms/{room}/pin"); break;
+            case Route.DeleteRoomPin: s.Delete.Url($"/api/rooms/{room}/pin"); break;
+            case Route.PutRoomFolder: s.Put.Json(new { }).ToUrl($"/api/rooms/{room}/folder"); break;
+            case Route.DeleteRoomFolder: s.Delete.Url($"/api/rooms/{room}/folder"); break;
+            case Route.PutThreadPin: s.Put.Url($"/api/threads/{thread}/pin"); break;
+            case Route.DeleteThreadPin: s.Delete.Url($"/api/threads/{thread}/pin"); break;
+            case Route.PutChatFolder: s.Put.Json(new { name = "" }).ToUrl($"/api/me/chat-folders/{Guid.NewGuid()}"); break;
+            case Route.DeleteChatFolder: s.Delete.Url($"/api/me/chat-folders/{Guid.NewGuid()}"); break;
             // A route that takes no body, sent one: the room's own document, which a bodyless endpoint's loaded room could be mistaken for.
             case Route.PostArchiveWithARoomBody: s.Post.Json(roomDocument).ToUrl($"/api/rooms/{room}/archive"); break;
             default: throw new ArgumentOutOfRangeException(nameof(route));
@@ -152,7 +171,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>Everything a refused request must leave as it was found.</summary>
-    private sealed record World(string Room, int Rooms, int Audit, int Notices, int Threads, int Events, int RoomDeletions, int ThreadDeletions, int Hidden);
+    private sealed record World(string Room, int Rooms, int Audit, int Notices, int Threads, int Events, int RoomDeletions, int ThreadDeletions, int Hidden, string ChatOrganizations);
 
     private async Task<World> WorldAsync(Guid room)
     {
@@ -166,7 +185,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             await q.Events.QueryAllRawEvents().CountAsync(),
             await q.Query<RoomDeletion>().CountAsync(),
             await q.Query<ThreadDeletion>().CountAsync(),
-            await q.Query<HiddenThread>().CountAsync());
+            await q.Query<HiddenThread>().CountAsync(),
+            JsonSerializer.Serialize(await q.Query<PersonChatOrganization>().OrderBy(o => o.Id).ToListAsync()));
     }
 
     [Theory]

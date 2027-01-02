@@ -65,11 +65,23 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
     private Task SetLockoutEndAsync(Guid person, DateTimeOffset end) =>
         WithUsersAsync(async users => (await users.SetLockoutEndDateAsync((await users.FindByIdAsync(person.ToString()))!, end)).Succeeded.ShouldBeTrue());
 
+    private async Task<Guid> CreateLoginWithPersonAsync(string name, string password)
+    {
+        var personId = Guid.NewGuid();
+        await using (var s = f.Host.Services.GetRequiredService<Marten.IDocumentStore>().LightweightSession())
+        {
+            s.Store(new Meshstead.Orgs.Person { Id = personId, OrgId = Guid.NewGuid(), DisplayName = name, CreatedAt = f.Clock.GetUtcNow() });
+            await s.SaveChangesAsync();
+        }
+        await PasswordLogins.CreateAsync(f, personId, name, password);
+        return personId;
+    }
+
     /// <summary>Review Focus 1: the name is trimmed and compared without regard to case. The cookie is persistent, as the passkey registration's is.</summary>
     [Fact]
     public async Task the_right_name_and_password_sign_in()
     {
-        await PasswordLogins.CreateAsync(f, Guid.NewGuid(), "jeff.j", Password);
+        await CreateLoginWithPersonAsync("jeff.j", Password);
 
         var r = await SignInAsync(" Jeff.J ", Password);
 
@@ -101,8 +113,7 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task five_wrong_passwords_lock_the_account()
     {
-        var person = Guid.NewGuid();
-        await PasswordLogins.CreateAsync(f, person, "jeff.j", Password);
+        var person = await CreateLoginWithPersonAsync("jeff.j", Password);
 
         for (var i = 1; i <= 5; i++)
             (await SignInAsync("jeff.j", "not-the-password-4471")).Context.Response.StatusCode.ShouldBe(401, $"wrong password {i}");

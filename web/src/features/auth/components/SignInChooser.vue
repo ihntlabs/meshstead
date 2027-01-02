@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { KeyRound } from '@lucide/vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import { Alert, AlertDescription } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
@@ -8,8 +8,9 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/fie
 import { Input } from '@/shared/ui/input'
 import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Spinner } from '@/shared/ui/spinner'
-import { getInvite, type InviteInfo, registerPassword, registerPasskey } from '../api'
+import { getInvite, type InviteInfo, registerPassword, registerPasskey, signOut } from '../api'
 import { INVITE_INVALID, passkeyErrorMessage, problemMessage } from '../messages'
+import TotpVerifyForm from './TotpVerifyForm.vue'
 
 /**
  * The two ways to set up a sign-in from an invite: a passkey, or a name and password. Asks the server about the invite first (whether
@@ -25,6 +26,7 @@ const email = ref('')
 const password = ref('')
 const busy = ref<'passkey' | 'password' | null>(null)
 const error = ref('')
+const awaitingTotp = shallowRef(false)
 
 /** True while the invite could not be read for a reason other than its being unusable, so asking again may work. */
 const canRetry = ref(false)
@@ -72,21 +74,61 @@ function detectTimeZone(): string | undefined {
   }
 }
 
-const withPasskey = () => run('passkey', () => registerPasskey(props.inviteCode, detectTimeZone(), !isReset.value && !invite.value?.hasEmail ? email.value.trim() || null : null), (e) => passkeyErrorMessage(e, 'create'))
-
-const withPassword = () =>
+const withPasskey = () =>
   run(
-    'password',
-    // A person who already has a name sends none; the server keeps theirs.
-    () => registerPassword(props.inviteCode, invite.value?.hasName ? null : name.value.trim(), password.value, detectTimeZone(), !isReset.value && !invite.value?.hasEmail ? email.value.trim() || null : null),
-    (e) => (e instanceof ApiError && e.status === 403 ? INVITE_INVALID : problemMessage(e)),
+    'passkey',
+    () => registerPasskey(props.inviteCode, detectTimeZone(), !isReset.value && !invite.value?.hasEmail ? email.value.trim() || null : null),
+    (e) => passkeyErrorMessage(e, 'create'),
   )
+
+async function withPassword() {
+  busy.value = 'password'
+  error.value = ''
+  try {
+    // A person who already has a name sends none; the server keeps theirs.
+    const result = await registerPassword(
+      props.inviteCode,
+      invite.value?.hasName ? null : name.value.trim(),
+      password.value,
+      detectTimeZone(),
+      !isReset.value && !invite.value?.hasEmail ? email.value.trim() || null : null,
+    )
+    if (result?.twoFactorRequired) {
+      password.value = ''
+      awaitingTotp.value = true
+      return
+    }
+    emit('done')
+  } catch (e) {
+    error.value = e instanceof ApiError && e.status === 403 ? INVITE_INVALID : problemMessage(e)
+  } finally {
+    busy.value = null
+  }
+}
+
+function onTotpVerified() {
+  awaitingTotp.value = false
+  emit('done')
+}
+
+function onTotpCancel() {
+  awaitingTotp.value = false
+  error.value = ''
+  void signOut().catch(() => {})
+}
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
+  <TotpVerifyForm
+    v-if="awaitingTotp"
+    description="Your password was updated. Enter a 6-digit code from your authenticator app to finish signing in."
+    cancel-label="Back"
+    @verified="onTotpVerified"
+    @cancel="onTotpCancel"
+  />
+  <div v-else class="flex flex-col gap-6">
     <p class="font-serif text-lg text-muted-foreground">
-      {{ isReset ? 'Set up a new passkey or password to sign back in.' : 'Choose a sign-in method.' }}
+      {{ isReset ? (invite?.totpEnabled ? 'Set a new password, then confirm with two-factor authentication.' : 'Set up a new passkey or password to sign back in.') : 'Choose a sign-in method.' }}
     </p>
     <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
     <Button v-if="!invite && canRetry" type="button" size="lg" variant="outline" :disabled="asking" @click="askInvite">
@@ -102,7 +144,12 @@ const withPassword = () =>
       </Alert>
 
       <template v-else>
-        <Alert v-if="invite.isRecovery" data-recovery-invite>
+        <Alert v-if="invite.totpEnabled" data-totp-recovery-notice>
+          <AlertDescription>
+            Two-factor authentication is enabled on this account. Setting a new password will ask for your authenticator or recovery code, or an admin can reset two-factor authentication.
+          </AlertDescription>
+        </Alert>
+        <Alert v-else-if="invite.isRecovery" data-recovery-invite>
           <AlertDescription>
             Your existing account and data stay intact. Add a new passkey or password to regain access and sign out older sessions.
           </AlertDescription>
@@ -115,7 +162,7 @@ const withPassword = () =>
             <FieldDescription>Optional. Used for account recovery, security alerts, and sign-in once verified.</FieldDescription>
           </Field>
 
-          <div class="flex flex-col gap-2">
+          <div v-if="!invite.totpEnabled" class="flex flex-col gap-2">
             <Button type="button" size="lg" data-way="passkey" :disabled="busy !== null" @click="withPasskey">
               <Spinner v-if="busy === 'passkey'" data-icon="inline-start" />
               <KeyRound v-else data-icon="inline-start" />
@@ -126,7 +173,7 @@ const withPassword = () =>
 
           <div class="flex flex-col gap-4">
             <h2 class="font-serif text-lg font-semibold">
-              {{ isReset ? 'Or set a new password' : 'Or username and password' }}
+              {{ invite.totpEnabled ? 'Set a new password' : isReset ? 'Or set a new password' : 'Or username and password' }}
             </h2>
             <p v-if="invite.hasName && invite.name" data-kept-name class="text-sm text-muted-foreground">
               Username: <span class="font-mono">{{ invite.name }}</span>
@@ -152,7 +199,7 @@ const withPassword = () =>
             </FieldGroup>
             <Button type="submit" size="lg" variant="outline" :disabled="busy !== null">
               <Spinner v-if="busy === 'password'" data-icon="inline-start" />
-              {{ isReset ? 'Reset password & sign in' : 'Create account' }}
+              {{ invite.totpEnabled ? 'Reset password & continue' : isReset ? 'Reset password & sign in' : 'Create account' }}
             </Button>
           </div>
         </form>

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Marten;
 using Meshstead.Memories;
+using Meshstead.Orgs;
 
 namespace Meshstead.Providers;
 
@@ -13,7 +14,8 @@ public sealed class DynamicEmbedder(
     ProviderDirectory directory,
     EmbeddingSettings fallbackSettings,
     HttpClient? http = null,
-    TimeProvider? clock = null) : IEmbedder, IEmbeddingCacheInvalidator
+    TimeProvider? clock = null,
+    ISpendCapEnforcer? spendCaps = null) : IEmbedder, IEmbeddingCacheInvalidator
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(5);
 
@@ -52,6 +54,15 @@ public sealed class DynamicEmbedder(
         if (!status.Enabled || string.IsNullOrWhiteSpace(status.Provider) || string.IsNullOrWhiteSpace(status.Model))
             return null;
 
+        if (spendCaps is not null && config is { OrgId: var orgId } && orgId != Guid.Empty)
+        {
+            var resolved = await directory.FindAsync(status.Provider, ct);
+            var verdict = await spendCaps.CheckAsync(orgId, null, status.Provider, status.Model, ct,
+                providerKind: resolved?.Kind, providerBaseUrl: resolved?.BaseUrl);
+            if (verdict.Blocked)
+                return null;
+        }
+
         return await _inner.EmbedWithAsync(status.Provider, status.Model, texts, ct);
     }
 
@@ -63,6 +74,15 @@ public sealed class DynamicEmbedder(
         var status = StatusFrom(config);
         if (!status.Enabled || string.IsNullOrWhiteSpace(status.Provider) || string.IsNullOrWhiteSpace(status.Model))
             return null;
+
+        if (spendCaps is not null && orgId != Guid.Empty)
+        {
+            var resolved = await directory.FindAsync(status.Provider, ct);
+            var verdict = await spendCaps.CheckAsync(orgId, null, status.Provider, status.Model, ct,
+                providerKind: resolved?.Kind, providerBaseUrl: resolved?.BaseUrl);
+            if (verdict.Blocked)
+                return null;
+        }
 
         return await _inner.EmbedWithAsync(status.Provider, status.Model, texts, ct);
     }

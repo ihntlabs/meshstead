@@ -24,7 +24,8 @@ public sealed record InviteInfo(
     string? Name = null,
     bool SsoOnly = false,
     bool IsRecovery = false,
-    bool HasEmail = false);
+    bool HasEmail = false,
+    bool TotpEnabled = false);
 
 public static class InviteInfoEndpoint
 {
@@ -39,16 +40,23 @@ public static class InviteInfoEndpoint
     public static async Task<InviteInfo> Post(AskInvite cmd, [NotBody] UsableInvite invite, UserManager<MeshsteadUser> users, IQuerySession session, CancellationToken ct)
     {
         var person = invite.Person;
-        var config = await session.LoadAsync<OidcProviderConfig>(person.OrgId, ct);
+        var batch = session.CreateBatchQuery();
+        var configRead = batch.Load<OidcProviderConfig>(person.OrgId);
+        var totpRead = batch.Load<UserTotp>(person.Id);
+        await batch.Execute(ct);
+
+        var config = await configRead;
+        var totp = await totpRead;
         var ssoOnly = config?.IsEffectiveSsoOnly == true;
         var isRecovery = invite.Invite.IsRecovery;
         var hasEmail = !string.IsNullOrWhiteSpace(person.Email);
+        var totpEnabled = totp is { Enabled: true };
 
         var login = await users.FindByIdAsync(person.Id.ToString());
         if (login is not null && SignInRules.HasChosenName(login))
-            return new InviteInfo(person.DisplayName, true, "", login.UserName, ssoOnly, isRecovery, hasEmail);
+            return new InviteInfo(person.DisplayName, true, "", login.UserName, ssoOnly, isRecovery, hasEmail, totpEnabled);
 
         var suggested = SignInRules.Suggest(person.DisplayName);
-        return new InviteInfo(person.DisplayName, false, SignInRules.NameProblem(suggested) is null ? suggested : "", SsoOnly: ssoOnly, IsRecovery: isRecovery, HasEmail: hasEmail);
+        return new InviteInfo(person.DisplayName, false, SignInRules.NameProblem(suggested) is null ? suggested : "", SsoOnly: ssoOnly, IsRecovery: isRecovery, HasEmail: hasEmail, TotpEnabled: totpEnabled);
     }
 }

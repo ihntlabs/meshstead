@@ -393,6 +393,7 @@ builder.Services.AddSingleton<Meshstead.Tools.Admin.IChannelConfigReloadNotifier
 // Providers come from configuration and from what admins store in the app (keys encrypted with Data
 // Protection, so they are readable only by this install); configuration wins.
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
+builder.Services.AddSingleton<Meshstead.Auth.ITotpSecretProtector, DataProtectionTotpSecretProtector>();
 builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<ISecretProtector>()));
 builder.Services.AddSingleton<OpenAiCompatibleClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(),
@@ -417,6 +418,9 @@ builder.Services.AddSingleton<Meshstead.Agents.IAgentProviderCatalog>(sp =>
         sp.GetRequiredService<ProviderDirectory>()));
 // Every provider key is a secret web_fetch won't send out in an address.
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ProviderDirectory>());
+builder.Services.AddSingleton<Meshstead.Orgs.IProviderPricingHints>(sp =>
+    new Meshstead.Providers.ProviderDirectoryPricingHints(sp.GetRequiredService<ProviderDirectory>()));
+builder.Services.AddSingleton<Meshstead.Orgs.ISpendCapEnforcer, Meshstead.Orgs.MartenSpendCapEnforcer>();
 // A linked ChatGPT account: its tokens are held secrets too, kept out of prompts and tool output like keys.
 builder.Services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAuth(new HttpClient(),
     sp.GetRequiredService<ILogger<Meshstead.Providers.ChatGpt.ChatGptAuth>>()));
@@ -467,7 +471,8 @@ builder.Services.AddSingleton(sp => new DynamicEmbedder(
     sp.GetRequiredService<IDocumentStore>(),
     sp.GetRequiredService<ProviderDirectory>(),
     sp.GetRequiredService<Meshstead.Memories.EmbeddingSettings>(),
-    clock: sp.GetRequiredService<TimeProvider>()));
+    clock: sp.GetRequiredService<TimeProvider>(),
+    spendCaps: sp.GetRequiredService<Meshstead.Orgs.ISpendCapEnforcer>()));
 builder.Services.AddSingleton<Meshstead.Memories.IEmbedder>(sp => sp.GetRequiredService<DynamicEmbedder>());
 builder.Services.AddSingleton<Meshstead.Memories.IEmbeddingCacheInvalidator>(sp => sp.GetRequiredService<DynamicEmbedder>());
 
@@ -492,6 +497,16 @@ builder.Services.AddMarten(sp =>
         opts.Events.AppendMode = EventAppendMode.Rich;
         opts.Events.AddMaskingRuleForProtectedInformation<MessagePosted>(MessageRedaction.Mask);
         opts.Events.AddMaskingRuleForProtectedInformation<MessageEdited>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnStepDecided>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<ToolCallCompleted>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnPartAdded>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnSteered>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnChecklistUpdated>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<ApprovalRequested>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnFailed>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnStepRetried>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<ThreadCompacted>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<ThreadContinuedFrom>(MessageRedaction.Mask);
         opts.DisableNpgsqlLogging = true;
 
         opts.Schema.For<Person>().Index(p => p.OrgId).Index(p => p.Email, idx => idx.Casing = Marten.Schema.ComputedIndex.Casings.Lower);
@@ -506,6 +521,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Connections.OAuthClientsConfig>().Identity(c => c.OrgId);
         opts.Schema.For<Meshstead.Connections.OAuthConnectFlowState>().Index(s => s.ExpiresAt);
         opts.Schema.For<Meshstead.Auth.UserSession>().Index(s => s.PersonId).Index(s => s.ExpiresAt);
+        opts.Schema.For<Meshstead.Auth.UserTotp>()
+            .Index(t => t.OrgId)
+            .Index(t => t.PersonId)
+            .UseOptimisticConcurrency(true);
         // Two registrations with one invite can race; the claim is version-checked, so the loser is refused, never a second login.
         opts.Schema.For<Invite>().Index(i => i.PersonId).UseOptimisticConcurrency(true);
         opts.Schema.For<EmailVerificationToken>()
@@ -623,8 +642,12 @@ builder.Services.AddMarten(sp =>
         // and the usage report's `c.At >= since` is generated against that same expression, so Postgres plans it on the index
         // (checked when it was added). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId).Index(c => c.PersonId);
-        opts.Schema.For<BackgroundProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId);
-        opts.Schema.For<ProviderCallDailyRollup>().UseOptimisticConcurrency(true).Index(r => r.OrgId).Index(r => r.DayStartUtc);
+        opts.Schema.For<BackgroundProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId).Index(c => c.PersonId);
+        opts.Schema.For<ProviderCallDailyRollup>()
+            .UseOptimisticConcurrency(true)
+            .Index(r => r.OrgId)
+            .Index(r => r.DayStartUtc)
+            .Index(r => new { r.OrgId, r.PersonId, r.DayStartUtc });
         opts.Schema.For<CostGovernanceConfig>().Identity(c => c.OrgId).UseOptimisticConcurrency(true);
         // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
         opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
@@ -737,6 +760,7 @@ builder.Services.AddMarten(sp =>
         // of two runs that open or close one outage only one posts its notice.
         opts.Schema.For<JobOutage>().Index(o => o.Owner).UseOptimisticConcurrency(true);
         opts.Schema.For<JobInboxState>().Index(s => s.OrgId).UseOptimisticConcurrency(true);
+        opts.Schema.For<PersonChatOrganization>().Index(o => o.OrgId).UseOptimisticConcurrency(true);
         opts.Schema.For<BackgroundProcessWatch>().Index(w => w.ThreadId).UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Subagents.SubagentRun>()
             .Index(r => r.ParentThreadId)
@@ -895,7 +919,8 @@ builder.Host.UseWolverine(opts =>
         typeof(Meshstead.Web.Lifecycle.ErasePerson),
         typeof(Meshstead.Web.Lifecycle.EraseIdentityUser)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory), typeof(Meshstead.Memories.ForgetExternalMemory)));
-    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RedactMessage)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RedactMessage), typeof(RedactThreadRetentionBatch)));
+    opts.Policies.Add(new StepTimeoutPolicy(120, typeof(SweepRoomRetention), typeof(SweepRoomChatRetention)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RevokeUpstreamOAuthGrant)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
@@ -944,7 +969,7 @@ builder.Host.UseWolverine(opts =>
     // Broadcasts carry their thread too (it partitions them), but are not thread messages: those would go to the turns queues.
     opts.Policies.ForMessagesOfType<IThreadBroadcast>().Audit(x => x.ThreadId);
     opts.Policies.ForMessagesOfType<RequestDelivery>().Audit(x => x.ThreadId);
-    opts.Policies.ForMessagesOfType<RedactMessage>().Audit(x => x.ThreadId);
+    opts.Policies.ForMessagesOfType<IChatRedactionMessage>().Audit(x => x.ThreadId);
     // A job's claim, run and end carry the job's id (job.id), so a run is found with the turn it started (which tags its own spans
     // with the job: JobSpans). An opaque id, as thread.id is.
     opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
@@ -1017,6 +1042,7 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(SweepExpiredRecords.ScheduleName, "40 3 * * *", occurrence => new SweepExpiredRecords(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(RollupProviderCalls.ScheduleName, "42 3 * * *", occurrence => new RollupProviderCalls(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileOrphanedWorkspaces.ScheduleName, "50 3 * * *", occurrence => new ReconcileOrphanedWorkspaces(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepRoomRetention.ScheduleName, SweepRoomRetention.CronSchedule, occurrence => new SweepRoomRetention(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOfflineEmailDigests.ScheduleName, "*/15 * * * *", occurrence => new SweepOfflineEmailDigests(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(CheckOrgSpendAlert.ScheduleName, "*/15 * * * *", _ => new CheckOrgSpendAlert(Guid.Empty)).SkipWhileRunning();
@@ -1102,11 +1128,14 @@ builder.Host.UseWolverine(opts =>
             topology.MessagesImplementing<IThreadBroadcast>();
             topology.ConfigureQueues(queue => queue.UseDurableInbox());
         });
+    opts.PublishMessage<SweepRoomRetention>().ToLocalQueue(SweepRoomRetention.Queue);
+    opts.PublishMessage<SweepRoomChatRetention>().ToLocalQueue(SweepRoomRetention.Queue);
+    opts.LocalQueue(SweepRoomRetention.Queue).UseDurableInbox().MaximumParallelMessages(2);
     opts.MessagePartitioning
-        .ByMessage<RedactMessage>(m => m.ThreadId.ToString())
+        .ByMessage<IChatRedactionMessage>(m => m.ThreadId.ToString())
         .PublishToPartitionedLocalMessaging(RedactMessage.Queue, RedactMessage.Queues, topology =>
         {
-            topology.Message<RedactMessage>();
+            topology.MessagesImplementing<IChatRedactionMessage>();
             topology.ConfigureQueues(queue => queue.UseDurableInbox());
         });
 

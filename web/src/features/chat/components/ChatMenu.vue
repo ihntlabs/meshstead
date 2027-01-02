@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Ellipsis } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
@@ -15,10 +15,11 @@ import { continueThread, deleteThread, hideThread, renameThread, setRecording, s
 import { useChat } from '../store'
 import type { NotificationLevel, Thread } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
+import RoomRetentionDialog from './RoomRetentionDialog.vue'
 import YoloConfirmDialog from './YoloConfirmDialog.vue'
 
 /** The actions on one chat in the list: anyone in the room can hide a chat from their own list; whoever may delete it deletes it for everyone. */
-const props = defineProps<{ thread: Thread }>()
+const props = defineProps<{ thread: Thread; wide?: boolean }>()
 /** This chat was hidden from the person's own list. */
 const emit = defineEmits<{ hidden: [threadId: string] }>()
 const chat = useChat()
@@ -27,9 +28,31 @@ const queryClient = useQueryClient()
 
 const confirming = ref(false)
 const confirmingYolo = ref(false)
+const retentionOpen = ref(false)
 const renaming = ref(false)
+const canEditRetention = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.archivedAt !== null || room.kind !== 'Private') return false
+  const me = session.me?.personId ?? null
+  return me !== null && room.people.includes(me)
+})
+const pinning = shallowRef(false)
 const titleInput = ref('')
 const clearWorkspace = ref(false)
+
+async function togglePin() {
+  if (pinning.value) return
+  pinning.value = true
+  const next = !props.thread.pinnedAt
+  try {
+    await chat.setThreadPinned(props.thread.id, next)
+    toast.success(next ? 'Thread pinned.' : 'Thread unpinned.')
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : next ? 'Could not pin thread.' : 'Could not unpin thread.')
+  } finally {
+    pinning.value = false
+  }
+}
 
 watch(renaming, (open) => {
   if (open) titleInput.value = plainTitle(props.thread.title)
@@ -161,6 +184,12 @@ const mute = useMutation({
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" class="w-auto">
+      <DropdownMenuItem
+        v-if="!thread.isMain && (!chat.currentRoom?.archivedAt || Boolean(thread.pinnedAt))"
+        class="pointer-coarse:min-h-11"
+        :disabled="pinning"
+        @select="togglePin"
+      >{{ thread.pinnedAt ? 'Unpin thread' : 'Pin thread' }}</DropdownMenuItem>
       <DropdownMenuItem :disabled="hide.isPending.value" @select="hide.mutate()">Hide thread</DropdownMenuItem>
       <DropdownMenuItem
         v-if="!chat.currentRoom?.archivedAt && !thread.isMain"
@@ -193,6 +222,11 @@ const mute = useMutation({
           <DropdownMenuItem @select="mute.mutate({ level: 'Muted', durationMinutes: null })">Mute until unmuted</DropdownMenuItem>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
+      <DropdownMenuItem
+        v-if="props.wide === false && canEditRetention"
+        data-chat-retention-menu-item
+        @select="retentionOpen = true"
+      >Chat retention…</DropdownMenuItem>
       <template v-if="thread.canDelete">
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" @select="confirming = true">Delete thread</DropdownMenuItem>
@@ -237,4 +271,9 @@ const mute = useMutation({
       </form>
     </DialogContent>
   </Dialog>
+  <RoomRetentionDialog
+    v-if="chat.currentRoom && props.wide === false && canEditRetention"
+    v-model:open="retentionOpen"
+    :room="chat.currentRoom"
+  />
 </template>

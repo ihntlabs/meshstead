@@ -256,6 +256,7 @@ describe('P2P Chat & Notifications', () => {
 
   it('ChatMenu and RoomMenu expose notification/mute controls and send PUT mute requests', async () => {
     const calls = stubFetch({
+      'GET /api/rooms/r1/notices': { status: 200, body: [] },
       'PUT /api/threads/t1/mute': { status: 204 },
       'PUT /api/rooms/r1/mute': { status: 204 },
     })

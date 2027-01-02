@@ -80,7 +80,8 @@ public sealed class AskAdvisorTool : ITool
             ctx.Agent.Value,
             args.Question,
             args.Context,
-            AdvisorLimits.PurposeTool);
+            AdvisorLimits.PurposeTool,
+            PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null);
 
         AdvisorResult result;
         try

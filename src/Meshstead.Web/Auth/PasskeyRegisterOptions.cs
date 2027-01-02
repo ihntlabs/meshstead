@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
@@ -19,10 +20,21 @@ public static class PasskeyRegisterOptionsEndpoint
     public static Task<(ProblemDetails, UsableInvite?)> LoadAsync(BeginPasskeyRegistration cmd, IQuerySession session, TimeProvider clock, CancellationToken ct) =>
         Invites.GateAsync(session, cmd.InviteCode, clock.GetUtcNow(), ct);
 
-    public static Task<ProblemDetails> ValidateAsync([NotBody] UsableInvite invite, IQuerySession session, CancellationToken ct) =>
-        invite.Invite.IsRecovery
-            ? Task.FromResult(WolverineContinue.NoProblems)
-            : LocalAuthGate.CheckAsync(session, invite.Person.OrgId, ct);
+    public static async Task<ProblemDetails> ValidateAsync([NotBody] UsableInvite invite, IQuerySession session, CancellationToken ct)
+    {
+        if (!invite.Invite.IsRecovery)
+        {
+            var gate = await LocalAuthGate.CheckAsync(session, invite.Person.OrgId, ct);
+            if (!ReferenceEquals(gate, WolverineContinue.NoProblems))
+                return gate;
+        }
+
+        var totp = await session.LoadAsync<UserTotp>(invite.Person.Id, ct);
+        if (totp is { Enabled: true })
+            return SignIns.Problem(StatusCodes.Status403Forbidden, SignInRules.InviteRequiresTotpPasswordResetTitle);
+
+        return WolverineContinue.NoProblems;
+    }
 
     /// <summary>The WebAuthn creation options for the invited person, as Identity writes them.</summary>
     // Idiom deviation: the answer is the JSON text ASP.NET Identity builds for the WebAuthn ceremony, not a resource of ours, so it

@@ -137,10 +137,12 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
   it('MessageView shows Share button only when canShare is true and emits messageId', async () => {
     const hidden = mount(MessageView, { props: { message: msg() } })
     mounted.push(hidden)
+    expect(hidden.find('[data-more-actions]').exists()).toBe(false)
     expect(hidden.find('[data-share-message]').exists()).toBe(false)
 
     const shown = mount(MessageView, { props: { message: msg(), canShare: true } })
     mounted.push(shown)
+    await shown.get('[data-more-actions]').trigger('click')
     await shown.get('[data-share-message]').trigger('click')
     expect(shown.emitted('share')).toEqual([['m1']])
   })

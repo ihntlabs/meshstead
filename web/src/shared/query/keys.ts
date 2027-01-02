@@ -206,6 +206,8 @@ export const keys = {
     root: () => ['usage'] as const,
     /** The token counts for the last 30 days. */
     all: () => ['usage', 'all'] as const,
+    /** Signed-in member's own token usage, estimated spend, and personal cap status. */
+    mine: (days = 30) => ['usage', 'mine', days] as const,
     /** Estimated USD cost breakdown and active spend cap alerts. */
     costSummary: (days = 30) => ['usage', 'cost-summary', days] as const,
     /** Configured spend caps, alert threshold, and custom model rate overrides. */

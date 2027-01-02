@@ -16,22 +16,33 @@ namespace Meshstead.Artifacts;
 /// </summary>
 public sealed class ChatArtifactStore(IQuerySession session)
 {
-    /// <summary>The file, or null unless <paramref name="id"/> is an artifact id, it is in <paramref name="threadId"/> and the viewer may see it.</summary>
+    /// <summary>The file, or null unless <paramref name="id"/> is an artifact id, it is in <paramref name="threadId"/>, its turn is not retired, and the viewer may see it.</summary>
     public async Task<ChatArtifact?> ForViewerAsync(Guid threadId, string id, PersonId viewer, OrgSnapshot org, CancellationToken ct)
     {
-        if (!ArtifactIds.IsValid(id) || !await InThreadRoomAsync(threadId, viewer, org, ct)) return null;
+        if (!ArtifactIds.IsValid(id) || await ThreadInRoomAsync(threadId, viewer, org, ct) is not { } thread) return null;
         var artifact = await session.LoadAsync<ChatArtifact>(id, ct);
-        return artifact is not null && artifact.ThreadId == threadId && VisibilityPolicy.CanSee(viewer, VisibilityOf(artifact), org)
+        return artifact is not null
+            && artifact.ThreadId == threadId
+            && !thread.RetiredTurns.Contains(artifact.TurnId)
+            && VisibilityPolicy.CanSee(viewer, VisibilityOf(artifact), org)
             ? artifact
             : null;
     }
 
-    /// <summary>The thread's files the viewer may see, in the chat's order (oldest first).</summary>
+    /// <summary>The thread's live (non-retired) files the viewer may see, in the chat's order (oldest first).</summary>
     public async Task<IReadOnlyList<ChatArtifact>> ListForViewerAsync(Guid threadId, PersonId viewer, OrgSnapshot org, CancellationToken ct)
     {
-        if (!await InThreadRoomAsync(threadId, viewer, org, ct)) return [];
+        if (await ThreadInRoomAsync(threadId, viewer, org, ct) is not { } thread) return [];
         var all = await session.Query<ChatArtifact>().Where(a => a.ThreadId == threadId).OrderBy(a => a.Seq).ToListAsync(ct);
-        return [.. all.Where(a => VisibilityPolicy.CanSee(viewer, VisibilityOf(a), org))];
+        return [.. all.Where(a => !thread.RetiredTurns.Contains(a.TurnId) && VisibilityPolicy.CanSee(viewer, VisibilityOf(a), org))];
+    }
+
+    /// <summary>Lists all <see cref="ChatArtifact"/> records in <paramref name="threadId"/> created by <paramref name="turnIds"/> so callers can retire their docs and blobs under lock.</summary>
+    public async Task<IReadOnlyList<ChatArtifact>> ListForTurnsForRetirementAsync(Guid threadId, IReadOnlyCollection<Guid> turnIds, CancellationToken ct)
+    {
+        if (turnIds.Count == 0) return [];
+        var ids = turnIds.Distinct().ToArray();
+        return await session.Query<ChatArtifact>().Where(a => a.ThreadId == threadId && ids.Contains(a.TurnId)).ToListAsync(ct);
     }
 
     /// <summary>
@@ -58,14 +69,16 @@ public sealed class ChatArtifactStore(IQuerySession session)
         return found.ToHashSet(StringComparer.Ordinal);
     }
 
-    /// <summary>The thread exists, is in <paramref name="org"/>, and the viewer is in its room now.</summary>
-    private async Task<bool> InThreadRoomAsync(Guid threadId, PersonId viewer, OrgSnapshot org, CancellationToken ct)
+    /// <summary>The thread if it exists, is in <paramref name="org"/>, and the viewer is in its room now; otherwise null.</summary>
+    private async Task<ConversationThread?> ThreadInRoomAsync(Guid threadId, PersonId viewer, OrgSnapshot org, CancellationToken ct)
     {
         var thread = await session.LoadAsync<ConversationThread>(threadId, ct);
         return thread is not null
             && thread.OrgId == org.Id.Value
             && org.RoomMembers.TryGetValue(new RoomId(thread.RoomId), out var members)
-            && members.Contains(viewer);
+            && members.Contains(viewer)
+            ? thread
+            : null;
     }
 
     /// <summary>Who may see <paramref name="artifact"/>, from its stored scope. A scope that can't be read is visible to nobody.</summary>
@@ -90,5 +103,20 @@ public sealed class ChatArtifactStore(IQuerySession session)
             .ToListAsync(ct))
             .ToHashSet();
         return [.. candidates.Where(a => orgThreadIds.Contains(a.ThreadId))];
+    }
+
+    /// <summary>Lists <see cref="ChatArtifact.Id"/> values for <paramref name="turnIds"/> in <paramref name="threadId"/> so their backing files can be deleted during retention pruning.</summary>
+    public static async Task<IReadOnlyList<string>> ListIdsForTurnsAsync(
+        IQuerySession session,
+        Guid threadId,
+        IReadOnlyCollection<Guid> turnIds,
+        CancellationToken ct)
+    {
+        if (turnIds.Count == 0) return [];
+        var ids = turnIds is Guid[] arr ? arr : turnIds.ToArray();
+        return await session.Query<ChatArtifact>()
+            .Where(a => a.ThreadId == threadId && a.TurnId.IsOneOf(ids))
+            .Select(a => a.Id)
+            .ToListAsync(ct);
     }
 }

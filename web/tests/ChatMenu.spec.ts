@@ -92,15 +92,15 @@ describe('ChatMenu', () => {
     stubFetch({})
     const starter = mountMenu(thread('t1', { canDelete: true }))
     await openMenu(starter.w, 'Chat t1')
-    // Hide first, rename, continue, recording toggle, yolo toggle, notifications submenu, Delete after it as the destructive item.
-    expect(menuItems()).toEqual(['Hide thread', 'Rename thread', 'Continue in new thread', 'Off the record', 'Enable auto-approve', 'Notifications (All)', 'Delete thread'])
+    // Pin first, then Hide, rename, continue, recording toggle, yolo toggle, notifications submenu, Delete after it as the destructive item.
+    expect(menuItems()).toEqual(['Pin thread', 'Hide thread', 'Rename thread', 'Continue in new thread', 'Off the record', 'Enable auto-approve', 'Notifications (All)', 'Delete thread'])
   })
 
   it('everyone_else_is_offered_only_hide', async () => {
     stubFetch({})
     const member = mountMenu(thread('t2', { canDelete: false }))
     await openMenu(member.w, 'Chat t2')
-    expect(menuItems()).toEqual(['Hide thread', 'Rename thread', 'Continue in new thread', 'Off the record', 'Enable auto-approve', 'Notifications (All)'])
+    expect(menuItems()).toEqual(['Pin thread', 'Hide thread', 'Rename thread', 'Continue in new thread', 'Off the record', 'Enable auto-approve', 'Notifications (All)'])
   })
 
   it('toggles_yolo_mode_with_confirm_dialog', async () => {
@@ -477,5 +477,32 @@ describe('ChatMenu', () => {
     await settle()
     expect(w.text()).toContain('Could not load hidden threads.')
     expect(w.text()).not.toContain('No hidden threads.')
+  })
+
+  it('offers_chat_retention_on_mobile_private_room_only', async () => {
+    stubFetch({})
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSession().me = { personId: 'p1', displayName: 'Jeff', role: 'Member', orgName: 'Org' }
+    const chat = useChat()
+    chat.rooms = [{ id: 'r1', kind: 'Private', name: 'Atlas', agents: ['a1'], people: ['p1'], owner: null, canManage: false, archivedAt: null, archivedBy: null, chatRetentionDays: 30 }]
+    chat.currentRoomId = 'r1'
+    const t = thread('t1', { canDelete: true })
+    chat.threads = [t]
+
+    const mobile = mount(ChatMenu, { props: { thread: t, wide: false }, global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    wrappers.push(mobile)
+    await openMenu(mobile, 'Chat t1')
+    expect(menuItems()).toContain('Chat retention…')
+    menuItem('Chat retention…').click()
+    await settle()
+    expect(dialog()?.getAttribute('data-room-retention-dialog')).not.toBeNull()
+    dialogButton('Cancel').click()
+    await settle()
+
+    const desktop = mount(ChatMenu, { props: { thread: t, wide: true }, global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    wrappers.push(desktop)
+    await openMenu(desktop, 'Chat t1')
+    expect(menuItems()).not.toContain('Chat retention…')
   })
 })

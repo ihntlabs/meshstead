@@ -49,6 +49,19 @@ const sampleAuditRows = [
     port: null,
     at: '2026-12-10T13:00:00Z',
   },
+  {
+    id: 'a4',
+    category: 'room',
+    kind: 'RetentionChanged',
+    actor: 'p-admin',
+    subject: null,
+    roomId: '11111111-1111-1111-1111-111111111111',
+    jobId: null,
+    agentId: null,
+    host: null,
+    port: null,
+    at: '2026-12-10T12:30:00Z',
+  },
 ]
 
 describe('AuditLogTab', () => {
@@ -70,11 +83,12 @@ describe('AuditLogTab', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     const rows = wrapper.findAll('tr[data-audit-row]')
-    expect(rows).toHaveLength(3)
+    expect(rows).toHaveLength(4)
     expect(rows[0]!.text()).toContain('Updated cost governance')
     expect(rows[0]!.text()).toContain('Jeff')
     expect(rows[1]!.text()).toContain('git.internal:443')
     expect(rows[2]!.text()).toContain('Member: Amanda')
+    expect(rows[3]!.text()).toContain('Updated chat retention')
 
     await wrapper.get('[data-audit-category="network"]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()

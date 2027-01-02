@@ -28,14 +28,14 @@ public static class RunJobHandler
     /// </summary>
     public static void Configure(HandlerChain chain) => chain.OnException<ConcurrencyException>().RetryTimes(3);
 
-    public static async Task<(Job?, Organization?, Person?, AgentDefinition?, Room?, IEventStream<ConversationThread>?)> LoadAsync(RunJob run,
-        IDocumentSession session, CancellationToken ct)
+    public static async Task<(Job?, Organization?, Person?, AgentDefinition?, Room?, IEventStream<ConversationThread>?, SpendCapVerdict)> LoadAsync(RunJob run,
+        IDocumentSession session, ISpendCapEnforcer spendCaps, CancellationToken ct)
     {
         // A run acts for the job's owner already, and found the job by the id it holds: no owner check (JobStore.LoadAsync). Only the
         // owner's own private room is read below, so nothing here can post anywhere else.
         var job = await JobStore.LoadAsync(session, run.JobId, ct);
         if (job is not { State: JobState.On } || job.Run is not { } current || current.RunId != run.RunId || current.TurnId is not null)
-            return (null, null, null, null, null, null);
+            return (null, null, null, null, null, null, SpendCapVerdict.Permit);
 
         var batch = session.CreateBatchQuery();
         var orgRead = batch.Load<Organization>(job.OrgId);
@@ -47,24 +47,33 @@ public static class RunJobHandler
         await batch.Execute(ct);
 
         if (await orgRead is not { } org)
-            return (null, null, null, null, null, null);
-        if (org.JobsPaused) return (job, org, null, null, null, null);
+            return (null, null, null, null, null, null, SpendCapVerdict.Permit);
+        if (org.JobsPaused) return (job, org, null, null, null, null, SpendCapVerdict.Permit);
 
         var owner = await ownerRead;
         var agent = await agentRead;
         var room = roomRead is not null ? await roomRead : null;
+        var spendCap = SpendCapVerdict.Permit;
+        if (job.Instruction is not null && agent is { Runtime: AgentRuntimeKind.Native })
+        {
+            var chain = agent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+            var (allowedEntry, primaryVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                job.OrgId, job.Owner, chain, ct: ct);
+            if (allowedEntry is null && primaryVerdict.Blocked)
+                spendCap = primaryVerdict;
+        }
         // Idiom deviation: the chat's stream id comes from a loaded document (the room's BriefsThreadId), so [WriteAggregate] cannot
         // name it (the Admin PR's finding); it is locked here, after the checks above, as PostMessage's Post locks its chat after its
         // gate. The lock serialises this run with every other writer of the chat (people, turns, other jobs' runs).
         var chat = room?.BriefsThreadId is { } briefs
             ? await session.Events.FetchForExclusiveWriting<ConversationThread>(briefs, ct)
             : null;
-        return (job, org, owner, agent, room, chat);
+        return (job, org, owner, agent, room, chat, spendCap);
     }
 
     public static HandlerContinuation Validate(Job? job) => job is null ? HandlerContinuation.Stop : HandlerContinuation.Continue;
 
     public static (IEnumerable<IMartenOp>, OutgoingMessages) Handle(RunJob run, Job job, Organization org, Person? owner, AgentDefinition? agent,
-        Room? room, IEventStream<ConversationThread>? chat, JobSettings settings, TimeProvider clock) =>
-        JobRuns.Start(job, org.JobsPaused, owner, agent, room, chat, settings.DailyTokens, clock.GetUtcNow());
+        Room? room, IEventStream<ConversationThread>? chat, SpendCapVerdict spendCap, JobSettings settings, TimeProvider clock) =>
+        JobRuns.Start(job, org.JobsPaused, owner, agent, room, chat, settings.DailyTokens, clock.GetUtcNow(), spendCap);
 }

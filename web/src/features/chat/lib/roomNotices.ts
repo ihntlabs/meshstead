@@ -13,6 +13,12 @@ export function noticeText(n: RoomNotice): string | null {
       return `${n.actorName} joined as room owner`
     case 'MachineReset':
       return `${n.actorName} reset the workspace`
+    case 'RetentionChanged':
+      if (n.retentionDays && n.retentionDays > 0) {
+        return `${n.actorName} set chat retention to ${n.retentionDays} ${n.retentionDays === 1 ? 'day' : 'days'}`
+      }
+      if (n.retentionDays === 0) return `${n.actorName} turned off chat retention`
+      return `${n.actorName} updated chat retention`
     default:
       return null
   }

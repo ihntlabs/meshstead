@@ -13,8 +13,10 @@ export const addPerson = (displayName: string, role: Role, email?: string | null
     body: { displayName, role, email: email ?? null },
   })
 /** How one person signs in, as an admin sees it: their chosen sign-in name (null while they have none) and which ways they have. */
-export type PersonSignIn = { personId: string; name: string | null; passkey: boolean; password: boolean; email: string | null }
+export type PersonSignIn = { personId: string; name: string | null; passkey: boolean; password: boolean; email: string | null; totp?: boolean }
 export const listSignIns = () => api<PersonSignIn[]>('/api/admin/people/sign-in')
+export const resetPersonTotp = (personId: string) =>
+  api(`/api/admin/people/${encodeURIComponent(personId)}/reset-totp`, { method: 'POST' })
 export const reissueInvite = (personId: string, sendEmail = false) =>
   api<{ personId: string; inviteCode: string; emailSent?: boolean }>(`/api/people/${personId}/invite`, {
     method: 'POST',
@@ -873,6 +875,7 @@ export type CostGovernance = {
   overrides: ModelPriceOverride[]
   updatedAt: string | null
   updatedBy: string | null
+  enforceHardCaps: boolean
 }
 
 export type PutCostGovernanceInput = {
@@ -881,6 +884,7 @@ export type PutCostGovernanceInput = {
   monthlyPerPersonCapUsd: number | null
   alertThresholdPercent: number
   overrides: ModelPriceOverride[]
+  enforceHardCaps: boolean
 }
 
 export const getAdminCostSummary = (days = 30) => api<AdminCostSummary>(`/api/admin/cost-summary?days=${days}`)

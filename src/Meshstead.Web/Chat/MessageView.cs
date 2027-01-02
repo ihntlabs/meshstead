@@ -44,6 +44,19 @@ public sealed record MessageReactionGroupView(string Emoji, IReadOnlyList<Messag
     };
 }
 
+public sealed record MessageAttemptView(
+    Guid MessageId,
+    Guid? TurnId,
+    string Text,
+    DateTimeOffset At,
+    string? Fallback = null,
+    string? RoutingNote = null,
+    IReadOnlyList<MessageAttachmentView>? Attachments = null,
+    IReadOnlyList<MessageReactionGroupView>? Reactions = null,
+    bool Superseded = false);
+
+public sealed record StoppedTurnView(Guid TurnId, string Agent, string AgentName);
+
 /// <summary>
 /// A message as the chat shows it. <see cref="Job"/>: for a job's message (<see cref="AuthorKind.Job"/>), which of its messages it is
 /// and the job's name when it was posted; null on every other message. <see cref="Fallback"/>: on an agent's reply that a backup answered, the
@@ -53,7 +66,11 @@ public sealed record MessageView(Guid MessageId, Guid ThreadId, AuthorKind Autho
     MessageJob? Job = null, string? Fallback = null, IReadOnlyList<MessageAttachmentView>? Attachments = null,
     Guid? InReplyTo = null, int AgentHop = 0, DateTimeOffset? EditedAt = null,
     IReadOnlyList<MessageReactionGroupView>? Reactions = null, long? Version = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RoutingNote = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RoutingNote = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MessageAttemptView>? Attempts = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Superseded = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<StoppedTurnView>? StoppedTurns = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MessageView>? FallbackReplies = null);
 
 /// <summary>What a job's message carries to the chat: its part and the job's name. Never whom the job acts for.</summary>
 public sealed record MessageJob(JobPart Part, string Name)

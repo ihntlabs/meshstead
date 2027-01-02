@@ -27,6 +27,9 @@ public sealed class RoomChange : IMartenOp
     /// <summary>A change to a room that exists: <see cref="IDocumentSession.Store{T}(T[])"/>.</summary>
     public static RoomChange Of(Room room) => new(room, isNew: false);
 
+    /// <summary>A change to a room that writes neither an audit entry nor a room notice (e.g. private 1:1 settings).</summary>
+    public static RoomChange Quiet(Room room) => new(room, isNew: false);
+
     /// <summary>A room that is being created: <see cref="IDocumentSession.Insert{T}(T[])"/>, which fails if it exists.</summary>
     public static RoomChange Created(Room room) => new(room, isNew: true);
 
@@ -39,11 +42,27 @@ public sealed class RoomChange : IMartenOp
     public IReadOnlyList<RoomNotice> Notices => _notices;
 
     /// <summary>Adds what <see cref="RoomRecords.For"/> builds for this change: an audit, and a notice for the announced kinds.</summary>
-    public RoomChange Noted(RoomEventKind kind, Guid actor, Guid? subject, DateTimeOffset at)
+    public RoomChange Noted(RoomEventKind kind, Guid actor, Guid? subject, DateTimeOffset at, int? retentionDays = null)
     {
-        var (audit, notice) = RoomRecords.For(Room, kind, actor, subject, at);
+        var (audit, notice) = RoomRecords.For(Room, kind, actor, subject, at, retentionDays);
         _audits.Add(audit);
         if (notice is not null) _notices.Add(notice);
+        return this;
+    }
+
+    /// <summary>Adds only a member-visible <see cref="RoomNotice"/> without writing an admin <see cref="RoomAudit"/> (preserves DM privacy).</summary>
+    public RoomChange AnnouncedOnly(RoomEventKind kind, Guid actor, Guid? subject, DateTimeOffset at, int? retentionDays = null)
+    {
+        _notices.Add(new RoomNotice
+        {
+            Id = Guid.NewGuid(),
+            RoomId = Room.Id,
+            At = at,
+            Kind = kind,
+            Actor = actor,
+            Subject = subject,
+            RetentionDays = retentionDays,
+        });
         return this;
     }
 

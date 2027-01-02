@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 const srcDir = resolve(import.meta.dirname, '../src')
 const featuresDir = join(srcDir, 'features')
+const sharedUiDir = join(srcDir, 'shared/ui')
 
 const RAW_TAILWIND_PALETTE_RE =
   /(?:^|\s|["'`])(?:[a-z-]+:)*(bg|text|border|ring|fill|stroke)-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|black|white)(?:-|\/|\b)/
@@ -27,8 +28,9 @@ function toSrcRelative(fullPath: string): string {
   return relative(srcDir, fullPath).replaceAll('\\', '/')
 }
 
-describe('frontend idiom guards (web/src/features/**)', () => {
+describe('frontend idiom guards (web/src/features/** & web/src/shared/ui/**)', () => {
   const featureFiles = walkFeatureFiles(featuresDir)
+  const sharedUiFiles = walkFeatureFiles(sharedUiDir)
 
   it('regex catches raw Tailwind palette classes without false-positives on semantic tokens', () => {
     expect(RAW_TAILWIND_PALETTE_RE.test('class="bg-emerald-500"')).toBe(true)
@@ -42,7 +44,7 @@ describe('frontend idiom guards (web/src/features/**)', () => {
 
   it('forbids raw Tailwind palette color utilities', () => {
     const offendingFiles: string[] = []
-    for (const file of featureFiles) {
+    for (const file of [...featureFiles, ...sharedUiFiles]) {
       const content = readFileSync(file, 'utf8')
       if (RAW_TAILWIND_PALETTE_RE.test(content)) {
         offendingFiles.push(toSrcRelative(file))

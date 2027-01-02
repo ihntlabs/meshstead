@@ -26,7 +26,8 @@ public sealed class MemoryReconciler(
     IExternalMemoryProvider externalMemory,
     TimeProvider clock,
     ProviderSkips skips,
-    ILogger<MemoryReconciler> logger)
+    ILogger<MemoryReconciler> logger,
+    ISpendCapEnforcer? spendCaps = null)
 {
     public const int MaxClusterSize = 60;
     public const int MaxClustersPerAgent = 10;
@@ -122,7 +123,22 @@ public sealed class MemoryReconciler(
 
                 if (clusters.Count == 0) continue;
 
-                var agent = agentDef.On(ProviderChain.Pick(agentDef, 0, skips).Entry);
+                var picked = ProviderChain.Pick(agentDef, 0, skips).Entry;
+                if (spendCaps is not null)
+                {
+                    var chain = agentDef.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                    var (allowedEntry, capVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                        orgId, null, chain, startIndex: picked, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+                    if (allowedEntry is null && capVerdict.Blocked)
+                    {
+                        logger.LogInformation("Memory reconciliation skipped LLM pass for org {OrgId} agent {Agent}: org spend cap active ({Scope}).",
+                            orgId, agentDef.Id, capVerdict.Scope);
+                        continue;
+                    }
+                    if (allowedEntry is { } allowedIdx)
+                        picked = allowedIdx;
+                }
+                var agent = agentDef.On(picked);
                 IChatClient client;
                 try
                 {
@@ -229,6 +245,7 @@ public sealed class MemoryReconciler(
         {
             var options = new ChatOptions { ResponseFormat = ChatResponseFormat.Json };
             var response = await client.GetResponseAsync(prompt, options, timeout.Token);
+            await TryRecordUsageAsync(orgId, agent, response.Usage, clock.GetUtcNow());
             return ParseSupersessions(response.Text);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -238,6 +255,34 @@ public sealed class MemoryReconciler(
             logger.LogWarning("Memory reconciliation LLM call failed for org {OrgId} agent {Agent}: {Error}",
                 orgId, agent.Id, ex.GetType().Name);
             return [];
+        }
+    }
+
+    private async Task TryRecordUsageAsync(Guid orgId, AgentDefinition agent, UsageDetails? usage, DateTimeOffset at)
+    {
+        try
+        {
+            await using var session = store.LightweightSession();
+            session.Store(new BackgroundProviderCallRecord
+            {
+                Id = Guid.NewGuid(),
+                OrgId = orgId,
+                ThreadId = Guid.Empty,
+                PersonId = null,
+                Agent = agent.Id,
+                Purpose = "memory reconciliation",
+                Provider = agent.Provider,
+                Model = agent.Model,
+                InputTokens = usage?.InputTokenCount,
+                OutputTokens = usage?.OutputTokenCount,
+                CachedInputTokens = usage?.CachedInputTokenCount,
+                At = at,
+            });
+            await session.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug("Could not record memory reconciliation usage for org {OrgId}: {Error}", orgId, ex.GetType().Name);
         }
     }
 

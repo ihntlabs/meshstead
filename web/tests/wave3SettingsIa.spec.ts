@@ -53,6 +53,33 @@ async function mountPage(component: unknown, url: string, role: 'Member' | 'Admi
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/me/profile': { status: 200, body: { displayName: 'Alex', email: '', about: '', timezone: 'UTC' } },
+    'GET /api/me/usage': {
+      status: 200,
+      body: {
+        days: 30,
+        todayUsd: 0,
+        monthToDateUsd: 0,
+        windowUsd: 0,
+        totalCalls: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedInputTokens: 0,
+        personalCap: {
+          capUsd: null,
+          alertThresholdPercent: 80,
+          currentUsd: 0,
+          remainingUsd: null,
+          percentUsed: null,
+          tier: 'none',
+          enforced: false,
+          resetsAtUtc: '2027-01-01T00:00:00Z',
+        },
+        orgCapBlocked: false,
+        orgCapMessage: null,
+        byModel: [],
+        byDay: [],
+      },
+    },
     'GET /api/me/sign-in': { status: 200, body: { passkey: true, password: false, name: 'alex', suggested: 'alex', recentSignIn: true } },
     'GET /api/me/connections': { status: 200, body: [] },
     'GET /api/me/git/connections': { status: 200, body: [] },
@@ -136,7 +163,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
     expect(memberHrefs.some((h) => h?.startsWith('/admin/'))).toBe(false)
 
     const personalPages = [
-      { component: AccountChannelsPage, path: '/settings/account', expectedTabs: ['Profile', 'Sign-in', 'Notifications'] },
+      { component: AccountChannelsPage, path: '/settings/account', expectedTabs: ['Profile', 'Sign-in', 'Notifications', 'Usage'] },
       { component: IntegrationsCredentialsPage, path: '/settings/integrations', expectedTabs: ['Connections', 'Channels', 'Mail & Calendar'] },
       { component: CredentialsPage, path: '/settings/credentials', expectedTabs: ['Secrets', 'API keys', 'Browser profiles'] },
       { component: MemorySkillsPage, path: '/settings/memory', expectedTabs: ['Knowledge', 'Memory', 'Skills'] },
@@ -262,6 +289,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
       { from: '/settings/secrets?from=job', expectedPath: '/settings/credentials', expectedQuery: { tab: 'secrets', from: 'job' } },
       { from: '/settings/approvals?from=card', expectedPath: '/settings/jobs', expectedQuery: { tab: 'approvals', from: 'card' } },
       { from: '/settings/network?from=card', expectedPath: '/settings/jobs', expectedQuery: { tab: 'activity', from: 'card' } },
+      { from: '/settings/usage?days=90', expectedPath: '/settings/account', expectedQuery: { tab: 'usage', days: '90' } },
       { from: '/admin/channels?status=ok', expectedPath: '/admin/integrations', expectedQuery: { tab: 'bots', status: 'ok' } },
       { from: '/admin/audit?from=alert', expectedPath: '/admin/org', expectedQuery: { tab: 'audit', from: 'alert' } },
     ]
@@ -278,6 +306,10 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
     await router.push('/settings/account?tab=api-keys&source=banner')
     expect(router.currentRoute.value.path).toBe('/settings/credentials')
     expect(router.currentRoute.value.query).toEqual({ tab: 'api-keys', source: 'banner' })
+
+    // Redirected /settings/usage?days=90 initializes the 90-day usage window on AccountChannelsPage.
+    const { wrapper: usageWrapper } = await mountPage(AccountChannelsPage, '/settings/account?tab=usage&days=90', 'Member')
+    expect(usageWrapper.get('[data-usage-days="90"]').attributes('aria-pressed')).toBe('true')
   })
 
   it('blocks_non_admins_when_legacy_settings_tabs_redirect_to_admin_routes', async () => {

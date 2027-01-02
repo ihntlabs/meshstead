@@ -13,7 +13,18 @@ public sealed record ThreadStarted(
     string Title,
     Guid StartedBy,
     Guid? ContinuedFromThreadId = null,
-    string? ContinuedFromTitle = null);
+    string? ContinuedFromTitle = null,
+    Guid? BranchedFromThreadId = null,
+    string? BranchedFromTitle = null,
+    Guid? BranchedFromMessageId = null);
+
+/// <summary>A linked child branch thread was created from <see cref="SourceMessageId"/> in this thread.</summary>
+public sealed record ThreadBranched(
+    Guid BranchThreadId,
+    string BranchTitle,
+    Guid SourceMessageId,
+    Guid By,
+    DateTimeOffset At);
 
 /// <summary>This thread was continued in a linked fresh thread so future turns run on a new short stream.</summary>
 public sealed record ThreadContinued(Guid ContinuedToThreadId, string ContinuedToTitle, Guid By, DateTimeOffset At);
@@ -82,7 +93,8 @@ public sealed record MessagePosted(
     Guid? BoardCardId = null,
     Guid? ActsFor = null,
     int AgentHop = 0,
-    string? RoutingNote = null) : IMessageEvent;
+    string? RoutingNote = null,
+    ReasoningEffort? ReasoningEffort = null) : IMessageEvent;
 
 /// <summary>The person who wrote a message edited its text.</summary>
 public sealed record MessageEdited(
@@ -101,6 +113,26 @@ public sealed record MessageDeleted(
     Guid OrgId,
     Guid DeletedBy,
     DateTimeOffset DeletedAt) : IMessageEvent;
+
+/// <summary>Updates a thread's cached head message pointer after retention pruning deletes the previous head message.</summary>
+public sealed record ThreadRetentionHeadReset(Guid? LastMessageId, DateTimeOffset? LastMessageAt);
+
+/// <summary>
+/// Why an agent message or turn was superseded:
+/// <see cref="Regenerate"/> keeps the prior attempt inspectable in the UI's attempt switcher (&lt; 1 / 2 &gt;) while excluding it from LLM prompts and exports;
+/// <see cref="EditResend"/> permanently retires and D2-redacts replies, steps, and artifacts of turns answering a retired/deleted prompt or deleted agent reply group.
+/// </summary>
+public enum SupersedeKind { Regenerate, EditResend }
+
+/// <summary>Marks an agent reply superseded by an in-place regeneration or edit-and-resend.</summary>
+public sealed record MessageSuperseded(
+    Guid MessageId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    Guid By,
+    DateTimeOffset SupersededAt,
+    SupersedeKind Kind = SupersedeKind.Regenerate) : IMessageEvent;
 
 /// <summary>A person or agent added an emoji reaction to a message.</summary>
 public sealed record MessageReactionAdded(
@@ -209,3 +241,17 @@ public sealed record TurnSteered(Guid TurnId, Guid By, string Text, DateTimeOffs
 
 /// <summary>The turn's structured checklist was updated (or cleared when <see cref="Tasks"/> is empty).</summary>
 public sealed record TurnChecklistUpdated(Guid TurnId, string Agent, List<ChecklistItem> Tasks, DateTimeOffset At, List<Guid>? Audience = null) : ITurnEvent;
+
+/// <summary>
+/// Marks a finished (completed, failed, or stopped) turn superseded so its <see cref="TurnStepRecord"/> tool calls and outputs
+/// are excluded from future LLM prompts, compactions, and exports. When <see cref="Kind"/> is <see cref="SupersedeKind.EditResend"/>,
+/// the turn's <see cref="Artifacts.ChatArtifact"/>s and <see cref="TurnPartAdded"/> parts are also permanently retired from live reads.
+/// </summary>
+public sealed record TurnSuperseded(
+    Guid TurnId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    Guid By,
+    DateTimeOffset SupersededAt,
+    SupersedeKind Kind = SupersedeKind.Regenerate) : ITurnEvent;

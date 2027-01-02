@@ -522,6 +522,7 @@ public static class ErasePersonHandler
 
         // 5. Remaining EraseOwned Marten document families.
         session.DeleteWhere<UserSession>(s => s.PersonId == personId);
+        session.DeleteWhere<UserTotp>(t => t.PersonId == personId);
         session.DeleteWhere<ExternalLoginLink>(l => l.OrgId == orgId && l.PersonId == personId);
         session.DeleteWhere<Invite>(i => i.PersonId == personId);
         session.DeleteWhere<EmailVerificationToken>(t => t.PersonId == personId);
@@ -548,6 +549,7 @@ public static class ErasePersonHandler
         session.DeleteWhere<ThreadNotificationPref>(p => p.PersonId == personId);
         session.DeleteWhere<SkillDigestRead>(r => r.PersonId == personId);
         session.Delete<JobInboxState>(personId);
+        session.Delete<PersonChatOrganization>(personId);
 
         session.DeleteWhere<Job>(j => j.OrgId == orgId && j.Owner == personId);
         session.DeleteWhere<JobOutage>(o => o.Owner == personId);

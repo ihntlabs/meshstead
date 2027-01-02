@@ -219,6 +219,18 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     expect(wrapper.get('[data-room="r2"] [data-archived]').text()).toBe('Archived')
   })
 
+  it('shows_a_retention_badge_only_when_chat_retention_is_enabled', async () => {
+    const { wrapper } = await mountPage([
+      room({ id: 'r1', name: 'Kitchen table', people: ['p1'], chatRetentionDays: 0 }),
+      room({ id: 'r2', name: 'Attic', people: ['p1'], chatRetentionDays: 30 }),
+      room({ id: 'r3', name: 'Cellar', people: ['p1'], chatRetentionDays: 1 }),
+    ])
+
+    expect(wrapper.find('[data-room="r1"] [data-room-retention-badge]').exists()).toBe(false)
+    expect(wrapper.get('[data-room="r2"] [data-room-retention-badge]').text()).toBe('Auto-delete: 30 days')
+    expect(wrapper.get('[data-room="r3"] [data-room-retention-badge]').text()).toBe('Auto-delete: 1 day')
+  })
+
   const openChats = async (wrapper: VueWrapper) => {
     const disclosure = wrapper.findAll('[data-room="r1"] button').find((b) => b.text() === 'Threads')!
     await disclosure.trigger('click')

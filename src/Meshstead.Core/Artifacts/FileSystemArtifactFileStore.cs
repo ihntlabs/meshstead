@@ -141,6 +141,45 @@ public sealed class FileSystemArtifactFileStore : IArtifactFileStore
         return Task.CompletedTask;
     }
 
+    public Task<IReadOnlyList<Guid>> ListOrphanCandidateThreadsAsync(DateTimeOffset olderThan, CancellationToken ct)
+    {
+        const int maxCandidates = 200;
+        ct.ThrowIfCancellationRequested();
+        if (!Directory.Exists(_root))
+        {
+            return Task.FromResult<IReadOnlyList<Guid>>([]);
+        }
+
+        var cutoffUtc = olderThan.UtcDateTime;
+        var candidates = new List<Guid>();
+        foreach (var dir in Directory.EnumerateDirectories(_root))
+        {
+            ct.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(dir);
+            if (name.Length != 32 || !Guid.TryParseExact(name, "N", out var threadId))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (Directory.GetLastWriteTimeUtc(dir) <= cutoffUtc)
+                {
+                    candidates.Add(threadId);
+                    if (candidates.Count >= maxCandidates)
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (Exception e) when (e is DirectoryNotFoundException or UnauthorizedAccessException or IOException)
+            {
+            }
+        }
+
+        return Task.FromResult<IReadOnlyList<Guid>>(candidates);
+    }
+
     private string ThreadFolder(Guid threadId) => Path.Combine(_root, threadId.ToString("N"));
 
     private static void RequireValid(string? artifactId)

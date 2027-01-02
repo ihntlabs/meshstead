@@ -102,7 +102,7 @@ public static class RollupProviderCallsHandler
             Accumulate(r.OrgId, r.At, r.PersonId, r.Agent, r.Provider, r.Model, r.InputTokens, r.OutputTokens, r.CachedInputTokens);
 
         foreach (var b in bgCalls)
-            Accumulate(b.OrgId, b.At, null, b.Agent, b.Provider, b.Model, b.InputTokens, b.OutputTokens, b.CachedInputTokens);
+            Accumulate(b.OrgId, b.At, b.PersonId, b.Agent, b.Provider, b.Model, b.InputTokens, b.OutputTokens, b.CachedInputTokens);
 
         var keyMap = new Dictionary<string, (RollupKey Key, RollupDelta Delta)>(deltas.Count, StringComparer.Ordinal);
         foreach (var (key, delta) in deltas)

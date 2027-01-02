@@ -5,17 +5,18 @@ import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { signInWays } from '@/features/auth/messages'
 import { Alert, AlertDescription } from '@/shared/ui/alert'
-import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
+import { Field, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Spinner } from '@/shared/ui/spinner'
 import ActiveSessionsCard from '../components/ActiveSessionsCard.vue'
 import PasskeysCard from '../components/PasskeysCard.vue'
+import PasswordCredentialsCard from '../components/PasswordCredentialsCard.vue'
+import TotpCard from '../components/TotpCard.vue'
 import { useSignInSettings } from '../useSignInSettings'
 
 const {
@@ -36,6 +37,7 @@ const {
   reverifyBusy,
   reverifyError,
   reverifyPasswordText,
+  reverifyTotpCode,
   requestReverify,
   doReverifyPasskey,
   doReverifyPassword,
@@ -69,23 +71,14 @@ const {
 
 const isRecentSignIn = computed(() => info.value?.recentSignIn !== false)
 const reverifyPanelRef = useTemplateRef<HTMLElement>('reverifyPanel')
-const activePasswordPanel = shallowRef<'change' | 'rename' | null>(null)
 const removePasswordDialogOpen = shallowRef(false)
 const unlinkOidcDialogOpen = shallowRef(false)
 
-function togglePasswordPanel(panel: 'change' | 'rename') {
-  activePasswordPanel.value = activePasswordPanel.value === panel ? null : panel
-}
-
-async function handleSubmitChangePassword() {
-  await submitChangePassword()
-  if (!passwordErrors.value.change) activePasswordPanel.value = null
-}
-
-async function handleSubmitRename() {
-  await submitRenameSignIn()
-  if (!passwordErrors.value.rename) activePasswordPanel.value = null
-}
+const removePasswordDescription = computed(() =>
+  info.value?.totpEnabled
+    ? 'Remove your password and username? Two-factor authentication and recovery codes for password sign-in will also be removed, and you will be signed out everywhere else.'
+    : 'Remove your password and username? You will be signed out everywhere else.',
+)
 
 async function handleRequireReverify() {
   requestReverify()
@@ -128,7 +121,7 @@ async function confirmUnlinkOidc() {
 </script>
 
 <template>
-  <AdminPage title="Sign-in" description="Manage passkeys, username, password, and active sessions.">
+  <AdminPage title="Sign-in" description="Manage passkeys, username, password, two-factor authentication, and active sessions.">
     <Alert v-if="ssoErrorBanner" variant="destructive" data-sso-error-banner>
       <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
         <span>{{ ssoErrorBanner }}</span>
@@ -176,6 +169,21 @@ async function confirmUnlinkOidc() {
                 <FieldLabel for="reverify-password-input">Current password</FieldLabel>
                 <SecretInput id="reverify-password-input" v-model="reverifyPasswordText" autocomplete="current-password" required />
               </Field>
+              <Field v-if="Boolean(info.totpEnabled)" class="flex-1">
+                <FieldLabel for="reverify-totp-code">Authenticator or recovery code</FieldLabel>
+                <Input
+                  id="reverify-totp-code"
+                  v-model="reverifyTotpCode"
+                  data-reverify-totp-input
+                  class="font-mono"
+                  autocorrect="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  maxlength="15"
+                  placeholder="123456 or XXXXX-XXXXX"
+                  required
+                />
+              </Field>
               <Button type="submit" variant="outline" class="min-h-11 sm:min-h-9" :disabled="reverifyBusy !== null">
                 <Spinner v-if="reverifyBusy === 'password'" data-icon="inline-start" />
                 Verify password
@@ -201,138 +209,32 @@ async function confirmUnlinkOidc() {
         @require-reverify="handleRequireReverify"
       />
 
-      <Card v-if="info.password && (!info.ssoOnly || info.canRemovePassword)" data-card="password-credentials">
-        <CardHeader class="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div class="flex flex-col gap-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <CardTitle>Password &amp; username</CardTitle>
-              <Badge variant="outline" class="border-status-success/40 bg-status-success/10 text-status-success">Active</Badge>
-            </div>
-            <CardDescription>
-              <template v-if="info.name">
-                Signed in locally as <span class="font-mono text-foreground">{{ info.name }}</span>.
-              </template>
-              <template v-else>
-                Password sign-in is enabled on your account.
-              </template>
-            </CardDescription>
-          </div>
-          <div class="flex flex-wrap gap-2">
-            <template v-if="!info.ssoOnly">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="min-h-11 sm:min-h-9"
-                data-open-change-password
-                :disabled="passwordBusy !== null"
-                @click="togglePasswordPanel('change')"
-              >
-                {{ activePasswordPanel === 'change' ? 'Close' : 'Change password' }}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="min-h-11 sm:min-h-9"
-                data-open-rename
-                :disabled="passwordBusy !== null"
-                @click="togglePasswordPanel('rename')"
-              >
-                {{ activePasswordPanel === 'rename' ? 'Close' : 'Change username' }}
-              </Button>
-            </template>
-            <Button
-              v-if="info.canRemovePassword"
-              type="button"
-              variant="outline"
-              size="sm"
-              class="min-h-11 text-destructive hover:bg-destructive/10 sm:min-h-9"
-              data-remove-password
-              :disabled="passwordBusy !== null"
-              @click="promptRemovePassword"
-            >
-              Remove password
-            </Button>
-          </div>
-        </CardHeader>
+      <PasswordCredentialsCard
+        v-model:current-password="currentPassword"
+        v-model:next-password="nextPassword"
+        v-model:rename-to="renameTo"
+        v-model:rename-password="renamePassword"
+        v-model:add-name="addName"
+        v-model:add-password-text="addPasswordText"
+        :info="info"
+        :password-busy="passwordBusy"
+        :reverify-busy="reverifyBusy !== null"
+        :password-errors="passwordErrors"
+        :submit-change-password="submitChangePassword"
+        :submit-rename-sign-in="submitRenameSignIn"
+        :submit-add-password="submitAddPassword"
+        @request-remove-password="promptRemovePassword"
+      />
 
-        <CardContent v-if="activePasswordPanel || passwordErrors.removePassword" class="flex flex-col gap-4">
-          <form
-            v-if="activePasswordPanel === 'change' && !info.ssoOnly"
-            data-form="change"
-            class="flex flex-col gap-4 rounded-xl border border-border bg-secondary/30 p-3.5"
-            @submit.prevent="handleSubmitChangePassword"
-          >
-            <!-- So a browser saves the new password under this sign-in name, not another saved one. -->
-            <input type="text" autocomplete="username" :value="info.name" hidden readonly />
-            <FieldGroup>
-              <Field>
-                <FieldLabel for="current-password">Current password</FieldLabel>
-                <SecretInput id="current-password" v-model="currentPassword" autocomplete="current-password" required />
-              </Field>
-              <Field>
-                <FieldLabel for="new-password">New password</FieldLabel>
-                <SecretInput id="new-password" v-model="nextPassword" autocomplete="new-password" maxlength="128" required />
-                <FieldDescription>At least 10 characters.</FieldDescription>
-              </Field>
-            </FieldGroup>
-            <p v-if="passwordErrors.change" data-error role="alert" class="text-sm font-semibold text-destructive">{{ passwordErrors.change }}</p>
-            <div class="flex flex-wrap gap-2">
-              <Button type="submit" size="sm" class="min-h-11 sm:min-h-9" :disabled="passwordBusy !== null">Change password</Button>
-              <Button type="button" variant="ghost" size="sm" class="min-h-11 sm:min-h-9" :disabled="passwordBusy !== null" @click="activePasswordPanel = null">Cancel</Button>
-            </div>
-          </form>
-
-          <form
-            v-if="activePasswordPanel === 'rename' && !info.ssoOnly"
-            data-form="rename"
-            class="flex flex-col gap-4 rounded-xl border border-border bg-secondary/30 p-3.5"
-            @submit.prevent="handleSubmitRename"
-          >
-            <FieldGroup>
-              <Field>
-                <FieldLabel for="rename-name">New username</FieldLabel>
-                <Input id="rename-name" v-model="renameTo" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="32" required />
-              </Field>
-              <Field>
-                <FieldLabel for="rename-password">Current password</FieldLabel>
-                <SecretInput id="rename-password" v-model="renamePassword" autocomplete="current-password" required />
-              </Field>
-            </FieldGroup>
-            <p v-if="passwordErrors.rename" data-error role="alert" class="text-sm font-semibold text-destructive">{{ passwordErrors.rename }}</p>
-            <div class="flex flex-wrap gap-2">
-              <Button type="submit" size="sm" class="min-h-11 sm:min-h-9" :disabled="passwordBusy !== null">Change username</Button>
-              <Button type="button" variant="ghost" size="sm" class="min-h-11 sm:min-h-9" :disabled="passwordBusy !== null" @click="activePasswordPanel = null">Cancel</Button>
-            </div>
-          </form>
-
-          <p v-if="passwordErrors.removePassword" data-error role="alert" class="text-sm font-semibold text-destructive">
-            {{ passwordErrors.removePassword }}
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card v-else-if="!info.password && !info.ssoOnly">
-        <CardHeader><CardTitle>Add username and password</CardTitle></CardHeader>
-        <CardContent>
-          <form data-form="add" class="flex flex-col gap-4" @submit.prevent="submitAddPassword">
-            <FieldGroup>
-              <Field>
-                <FieldLabel for="add-name">Username</FieldLabel>
-                <Input id="add-name" v-model="addName" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="32" required />
-              </Field>
-              <Field>
-                <FieldLabel for="add-password">Password</FieldLabel>
-                <SecretInput id="add-password" v-model="addPasswordText" autocomplete="new-password" maxlength="128" required />
-                <FieldDescription>At least 10 characters.</FieldDescription>
-              </Field>
-            </FieldGroup>
-            <p v-if="passwordErrors.add" data-error role="alert" class="text-sm font-semibold text-destructive">{{ passwordErrors.add }}</p>
-            <Button type="submit" class="self-start min-h-11 sm:min-h-9" :disabled="passwordBusy !== null || reverifyBusy !== null">Add a password</Button>
-          </form>
-        </CardContent>
-      </Card>
+      <TotpCard
+        v-if="info.password || info.totpEnabled"
+        :totp-enabled="Boolean(info.totpEnabled)"
+        :recovery-codes-remaining="info.totpRecoveryCodesRemaining ?? 0"
+        :totp-enabled-at="info.totpEnabledAt ?? null"
+        :sso-only="Boolean(info.ssoOnly)"
+        :recent-sign-in="isRecentSignIn"
+        @require-reverify="handleRequireReverify"
+      />
 
       <Card v-if="oidcInfo && (oidcInfo.providerEnabled || oidcInfo.linked)" data-card="oidc">
         <CardHeader><CardTitle>{{ oidcInfo.providerDisplayName || 'Single sign-on' }}</CardTitle></CardHeader>
@@ -378,7 +280,7 @@ async function confirmUnlinkOidc() {
   <ConfirmDialog
     v-model:open="removePasswordDialogOpen"
     title="Remove password"
-    description="Remove your password and username? You will be signed out everywhere else."
+    :description="removePasswordDescription"
     confirm-label="Remove password"
     confirming-label="Removing…"
     confirm-test-id="confirm-remove-password"
