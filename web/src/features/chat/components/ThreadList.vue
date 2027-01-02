@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { BellOff, Hash, Plus } from '@lucide/vue'
+import { BellOff, Hash, Pin, Plus } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
@@ -13,6 +13,7 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import { listHiddenThreads, unhideThread } from '../api'
 import { useChat } from '../store'
 import type { Thread } from '../types'
+import { compareThreadsByActivity } from '../useChatDirectory'
 import ChatMenu from './ChatMenu.vue'
 
 /** `loading`: this room's conversations are being fetched, so the list shows its skeleton. */
@@ -30,6 +31,23 @@ const mainThread = computed(() => {
 const sideThreads = computed(() => {
   const mainId = mainThread.value?.id ?? chat.currentRoom?.mainThreadId
   return isShared.value && mainId ? chat.threads.filter((t) => t.id !== mainId) : chat.threads
+})
+const pinnedSideThreads = computed(() =>
+  sideThreads.value
+    .filter((t) => Boolean(t.pinnedAt))
+    .toSorted((a, b) => Date.parse(a.pinnedAt!) - Date.parse(b.pinnedAt!) || compareThreadsByActivity(a, b)),
+)
+const unpinnedSideThreads = computed(() => sideThreads.value.filter((t) => !t.pinnedAt))
+const threadGroups = computed(() => {
+  if (pinnedSideThreads.value.length === 0) {
+    return [{ key: 'all', heading: null as string | null, pinnedIcon: false, ariaLabel: 'Threads', threads: unpinnedSideThreads.value }]
+  }
+  return [
+    { key: 'pinned', heading: 'Pinned' as string | null, pinnedIcon: true, ariaLabel: 'Pinned threads', threads: pinnedSideThreads.value },
+    ...(unpinnedSideThreads.value.length
+      ? [{ key: 'recent', heading: 'Recent' as string | null, pinnedIcon: false, ariaLabel: 'Threads', threads: unpinnedSideThreads.value }]
+      : []),
+  ]
 })
 const isMainActive = computed(() =>
   isShared.value && !props.composingNew && (chat.currentThreadId === null || (mainThread.value != null && chat.currentThreadId === mainThread.value.id)),
@@ -113,30 +131,40 @@ const unhide = useMutation({
         <span class="min-w-0 flex-1 truncate text-[0.95rem] font-semibold text-foreground">{{ chat.currentRoom.name }}</span>
         <span v-if="mainThread?.hasUnread" class="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" data-unread-dot />
       </button>
-      <ul class="flex flex-col gap-1" aria-label="Threads">
-        <li v-for="thread in sideThreads" :key="thread.id" class="relative">
-          <button
-            :class="cn(
-              'flex min-h-12 w-full flex-col items-start gap-0.5 rounded-xl py-2.5 pr-12 pl-3 text-left transition-[background-color,box-shadow]',
-              thread.id === chat.currentThreadId ? 'bg-card shadow-[inset_3px_0_0_var(--primary),var(--shadow-soft)]' : 'hover:bg-card/70',
-            )"
-            :aria-current="thread.id === chat.currentThreadId ? 'page' : undefined"
-            @click="emit('openThread', thread.id)"
-          >
-            <span class="flex w-full items-center gap-1.5">
-              <span v-if="thread.hasUnread" class="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" data-unread-dot />
-              <span class="line-clamp-2 min-w-0 flex-1 text-[0.95rem] font-semibold text-foreground">{{ plainTitle(thread.title) }}</span>
-              <BellOff v-if="chat.isMuted(thread)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-icon />
-            </span>
-            <span class="flex w-full items-center gap-2 text-xs text-muted-foreground">
-              <time class="tabular-nums" :datetime="thread.lastMessageAt ?? thread.startedAt">{{ shortWhen(thread.lastMessageAt ?? thread.startedAt) }}</time>
-              <span v-if="answering(thread)" class="flex min-w-0 items-center gap-1.5"><i class="ember-inline" aria-hidden="true" /><span class="truncate">responding</span></span>
-              <span v-else-if="listeners(thread)" class="flex min-w-0 items-center gap-1.5"><i class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /><span class="truncate">{{ listeners(thread) }} active</span></span>
-            </span>
-          </button>
-          <div class="absolute top-1.5 right-1.5"><ChatMenu :thread="thread" @hidden="(id) => { if (id === chat.currentThreadId) emit('leaveThread', id) }" /></div>
-        </li>
-      </ul>
+      <div v-for="group in threadGroups" :key="group.key" class="flex flex-col gap-1">
+        <div
+          v-if="group.heading"
+          class="flex items-center gap-1.5 px-3 pt-1 text-[0.75rem] font-semibold text-muted-foreground"
+          :data-thread-group-heading="group.key"
+        >
+          <Pin v-if="group.pinnedIcon" class="size-3 shrink-0" aria-hidden="true" />
+          <span>{{ group.heading }}</span>
+        </div>
+        <ul class="flex flex-col gap-1" :aria-label="group.ariaLabel">
+          <li v-for="thread in group.threads" :key="thread.id" class="relative">
+            <button
+              :class="cn(
+                'flex min-h-12 w-full flex-col items-start gap-0.5 rounded-xl py-2.5 pr-12 pl-3 text-left transition-[background-color,box-shadow]',
+                thread.id === chat.currentThreadId ? 'bg-card shadow-[inset_3px_0_0_var(--primary),var(--shadow-soft)]' : 'hover:bg-card/70',
+              )"
+              :aria-current="thread.id === chat.currentThreadId ? 'page' : undefined"
+              @click="emit('openThread', thread.id)"
+            >
+              <span class="flex w-full items-center gap-1.5">
+                <span v-if="thread.hasUnread" class="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" data-unread-dot />
+                <span class="line-clamp-2 min-w-0 flex-1 text-[0.95rem] font-semibold text-foreground">{{ plainTitle(thread.title) }}</span>
+                <BellOff v-if="chat.isMuted(thread)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-icon />
+              </span>
+              <span class="flex w-full items-center gap-2 text-xs text-muted-foreground">
+                <time class="tabular-nums" :datetime="thread.lastMessageAt ?? thread.startedAt">{{ shortWhen(thread.lastMessageAt ?? thread.startedAt) }}</time>
+                <span v-if="answering(thread)" class="flex min-w-0 items-center gap-1.5"><i class="ember-inline" aria-hidden="true" /><span class="truncate">responding</span></span>
+                <span v-else-if="listeners(thread)" class="flex min-w-0 items-center gap-1.5"><i class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /><span class="truncate">{{ listeners(thread) }} active</span></span>
+              </span>
+            </button>
+            <div class="absolute top-1.5 right-1.5"><ChatMenu :thread="thread" @hidden="(id) => { if (id === chat.currentThreadId) emit('leaveThread', id) }" /></div>
+          </li>
+        </ul>
+      </div>
       <p v-if="!isShared && !chat.threads.length" class="px-3 text-sm text-muted-foreground">No threads yet.</p>
       <p v-else-if="isShared && !sideThreads.length" class="px-3 text-xs text-muted-foreground">No threads yet.</p>
     </template>

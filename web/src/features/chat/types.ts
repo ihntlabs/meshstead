@@ -124,6 +124,8 @@ export type GifStatus = {
   enabled: boolean
 }
 
+export type ChatFolder = { id: string; name: string }
+
 export type Room = {
   id: string
   kind: RoomKind
@@ -143,6 +145,9 @@ export type Room = {
   mainThreadId?: string | null
   lastActivityAt?: string | null
   allowMemberYolo?: boolean
+  pinnedAt?: string | null
+  folderId?: string | null
+  folderName?: string | null
 }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
@@ -188,6 +193,7 @@ export type Thread = {
   continuedToThreadId?: string | null
   continuedToTitle?: string | null
   compactionCount?: number
+  pinnedAt?: string | null
 }
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }

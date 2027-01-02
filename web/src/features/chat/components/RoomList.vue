@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { BellOff, ChevronDown, Plus, Search, Users } from '@lucide/vue'
+import { ChevronDown, FolderPlus, Pin, Plus, Search, Users } from '@lucide/vue'
 import { useLocalStorage } from '@vueuse/core'
-import { computed, ref, useId } from 'vue'
+import { computed, ref, shallowRef, useId } from 'vue'
+import { toast } from 'vue-sonner'
 import { useQuickJump } from '@/app/useQuickJump'
 import { useSession } from '@/features/auth/store'
+import { ApiError } from '@/shared/api/client'
 import { cn } from '@/shared/lib/utils'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { Input } from '@/shared/ui/input'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { useChat } from '../store'
-import type { Room } from '../types'
+import type { ChatFolder, Room } from '../types'
+import { compareRoomsByActivity } from '../useChatDirectory'
+import NewDirectMessageDialog from './NewDirectMessageDialog.vue'
 import NewRoomDialog from './NewRoomDialog.vue'
+import RoomFolderDialog from './RoomFolderDialog.vue'
+import RoomFolderSection from './RoomFolderSection.vue'
+import RoomListItem from './RoomListItem.vue'
 
 /** `loading`: the directory is being fetched for the first time, so the list shows its skeleton. */
 defineProps<{ loading?: boolean }>()
@@ -21,30 +27,43 @@ const emit = defineEmits<{ openRoom: [roomId: string]; openAgent: [agentId: stri
 const chat = useChat()
 const session = useSession()
 
-type SidebarSection = 'agents' | 'people' | 'shared'
 const COLLAPSED_STORAGE_KEY = 'meshstead.sidebar.collapsed'
-
-const collapsed = useLocalStorage<Record<SidebarSection, boolean>>(COLLAPSED_STORAGE_KEY, {
+// Keep the exact 3-key default so existing collapsed-state snapshots remain stable.
+const collapsed = useLocalStorage<Record<string, boolean>>(COLLAPSED_STORAGE_KEY, {
   agents: false,
   people: false,
   shared: false,
 })
-function toggleSection(section: SidebarSection) {
-  collapsed.value[section] = !collapsed.value[section]
+const isCollapsed = (key: string) => Boolean(collapsed.value[key])
+function toggleSection(key: string) {
+  collapsed.value = { ...collapsed.value, [key]: !collapsed.value[key] }
 }
 
+const pinnedSectionId = useId()
 const agentsSectionId = useId()
 const peopleSectionId = useId()
 const sharedSectionId = useId()
+const archivedId = useId()
 
-const privateRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Private'))
-const directRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Direct'))
-const sharedRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Shared'))
+const knownFolderIds = computed(() => new Set(chat.sortedFolders.map((f) => f.id)))
+const allPrivateRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Private'))
+const allDirectRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Direct'))
+const isDefaultSectionRoom = (r: Room) => !r.pinnedAt && (!r.folderId || !knownFolderIds.value.has(r.folderId))
+
+const pinnedRooms = computed(() =>
+  chat.activeRooms
+    .filter((r) => Boolean(r.pinnedAt))
+    .toSorted((a, b) => Date.parse(a.pinnedAt!) - Date.parse(b.pinnedAt!) || compareRoomsByActivity(a, b)),
+)
+const roomsForFolder = (folderId: string) =>
+  chat.activeRooms.filter((r) => !r.pinnedAt && r.folderId === folderId)
+
+const defaultPrivateRooms = computed(() => allPrivateRooms.value.filter(isDefaultSectionRoom))
+const defaultDirectRooms = computed(() => allDirectRooms.value.filter(isDefaultSectionRoom))
+const defaultSharedRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Shared' && isDefaultSectionRoom(r)))
 /** Archived rooms are quiet: they sit behind a toggle at the bottom instead of among the rooms in use. */
 const archivedRooms = computed(() => chat.archivedRooms.filter((r) => r.kind === 'Shared'))
 const showArchived = ref(false)
-/** The archived list the toggle shows and hides. */
-const archivedId = useId()
 /** Anyone signed in may start a shared room. */
 const canStartRoom = computed(() => session.me !== null)
 const starting = ref(false)
@@ -53,14 +72,51 @@ function opened(roomId: string) {
   emit('openRoom', roomId)
 }
 const pickingPerson = ref(false)
-const personQuery = ref('')
-function openNewMessage() {
-  personQuery.value = ''
-  pickingPerson.value = true
-}
 function startDirectMessage(personId: string) {
   pickingPerson.value = false
   emit('openPerson', personId)
+}
+
+const folderDialogOpen = shallowRef(false)
+const editingFolder = shallowRef<ChatFolder | null>(null)
+const assignRoomId = shallowRef<string | null>(null)
+function openNewFolder(roomId: string | null = null) {
+  editingFolder.value = null
+  assignRoomId.value = roomId
+  folderDialogOpen.value = true
+}
+function openRenameFolder(folder: ChatFolder) {
+  editingFolder.value = folder
+  assignRoomId.value = null
+  folderDialogOpen.value = true
+}
+
+const deleteConfirmOpen = shallowRef(false)
+const deletingTarget = shallowRef<ChatFolder | null>(null)
+const deletingFolder = shallowRef(false)
+const deleteFolderDescription = computed(
+  () => `Delete "${deletingTarget.value?.name ?? ''}"? Rooms in this folder will not be deleted and will return to their default sections.`,
+)
+function askDeleteFolder(folder: ChatFolder) {
+  deletingTarget.value = folder
+  deleteConfirmOpen.value = true
+}
+async function handleDeleteFolder() {
+  const target = deletingTarget.value
+  if (!target || deletingFolder.value) return
+  deletingFolder.value = true
+  try {
+    await chat.deleteFolder(target.id)
+    const { [`folder:${target.id}`]: _, ...rest } = collapsed.value
+    collapsed.value = rest
+    deleteConfirmOpen.value = false
+    deletingTarget.value = null
+    toast.success('Folder deleted.')
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not delete folder.')
+  } finally {
+    deletingFolder.value = false
+  }
 }
 
 const { openQuickJump } = useQuickJump()
@@ -68,40 +124,19 @@ const { openQuickJump } = useQuickJump()
 /** Agents you haven't talked with privately yet: one tap opens that room. Shared-room-only WorkspaceHost ACP agents are excluded. */
 const newAgents = computed(() =>
   chat.agents.filter(
-    (a) => !(a.runtime === 'ExternalAcp' && !a.isPersonalExternal) && !privateRooms.value.some((r) => r.agents.includes(a.id)),
+    (a) => !(a.runtime === 'ExternalAcp' && !a.isPersonalExternal) && !allPrivateRooms.value.some((r) => r.agents.includes(a.id)),
   ),
 )
 /** People in the org you don't have a direct room with yet: picked via the New message dialog. */
 const newPeople = computed(() =>
-  chat.people.filter((p) => p.id !== session.me?.personId && !directRooms.value.some((r) => r.people.includes(p.id))),
+  chat.people.filter((p) => p.id !== session.me?.personId && !allDirectRooms.value.some((r) => r.people.includes(p.id))),
 )
-const filteredNewPeople = computed(() => {
-  const q = personQuery.value.trim().toLowerCase()
-  if (!q) return newPeople.value
-  return newPeople.value.filter((p) => p.displayName.toLowerCase().includes(q))
-})
 
 const totalUnread = (rooms: Room[]) => rooms.reduce((sum, r) => sum + (r.unreadCount ?? 0), 0)
-const agentsUnread = computed(() => totalUnread(privateRooms.value))
-const peopleUnread = computed(() => totalUnread(directRooms.value))
-const sharedUnread = computed(() => totalUnread(sharedRooms.value))
-
-/** An agent is answering in the open conversation, which belongs to this room. */
-const working = (room: Room) => chat.answering && room.id === chat.currentRoomId
-/** The other person in a 1:1 direct room. */
-const directPeerId = (room: Room) => room.people.find((id) => id !== session.me?.personId)
-const directPresence = (room: Room) => chat.presenceOf(directPeerId(room))
-const presenceLabel = (status: 'online' | 'away' | 'offline') => (status === 'online' ? 'Online' : status === 'away' ? 'Away' : '')
-/** Compact member count for a shared room in the sidebar. */
-function roomSummary(room: Room): string {
-  const p = room.people.length
-  const a = room.agents.length
-  const parts: string[] = []
-  if (room.openToOrg) parts.push(`Everyone (${p})`)
-  else if (p > 0) parts.push(`${p} ${p === 1 ? 'person' : 'people'}`)
-  if (a > 0) parts.push(`${a} ${a === 1 ? 'agent' : 'agents'}`)
-  return parts.join(' · ')
-}
+const pinnedUnread = computed(() => totalUnread(pinnedRooms.value))
+const agentsUnread = computed(() => totalUnread(defaultPrivateRooms.value))
+const peopleUnread = computed(() => totalUnread(defaultDirectRooms.value))
+const sharedUnread = computed(() => totalUnread(defaultSharedRooms.value))
 
 const itemClass = (active: boolean) =>
   cn(
@@ -122,157 +157,154 @@ const sectionHeaderClass =
     </div>
   </div>
   <nav v-else class="flex flex-col gap-5" aria-label="Rooms">
-    <button
-      type="button"
-      data-quick-jump
-      class="flex min-h-9 w-full items-center gap-2 rounded-xl border bg-background/60 px-3 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-11"
-      @click="openQuickJump"
-    >
-      <Search class="size-3.5 shrink-0" aria-hidden="true" />
-      <span class="flex-1 text-left">Quick jump</span>
-      <kbd class="rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">⌘K</kbd>
-    </button>
+    <div class="flex items-center gap-1.5">
+      <button
+        type="button"
+        data-quick-jump
+        class="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-xl border bg-background/60 px-3 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-11"
+        @click="openQuickJump"
+      >
+        <Search class="size-3.5 shrink-0" aria-hidden="true" />
+        <span class="flex-1 truncate text-left">Quick jump</span>
+        <kbd class="rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">⌘K</kbd>
+      </button>
+      <Button
+        type="button"
+        variant="outline"
+        size="icon"
+        data-new-folder
+        aria-label="New folder"
+        title="New folder"
+        class="shrink-0 rounded-xl bg-background/60 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"
+        @click="openNewFolder(null)"
+      >
+        <FolderPlus />
+      </Button>
+    </div>
 
-    <section class="flex flex-col gap-1" aria-label="Agents">
+    <section v-if="pinnedRooms.length" class="flex flex-col gap-1" aria-label="Pinned" data-pinned-rooms-section>
+      <button
+        type="button"
+        data-section-toggle="pinned"
+        :class="sectionHeaderClass"
+        :aria-expanded="!isCollapsed('pinned')"
+        :aria-controls="pinnedSectionId"
+        @click="toggleSection('pinned')"
+      >
+        <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="isCollapsed('pinned') ? '-rotate-90' : ''" aria-hidden="true" />
+        <Pin class="size-3.5 shrink-0" aria-hidden="true" />
+        <span class="min-w-0 flex-1 truncate">Pinned</span>
+        <Badge v-if="isCollapsed('pinned') && pinnedUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ pinnedUnread }}</Badge>
+      </button>
+      <div v-if="!isCollapsed('pinned')" :id="pinnedSectionId" class="flex flex-col gap-1">
+        <RoomListItem
+          v-for="room in pinnedRooms"
+          :key="room.id"
+          :room="room"
+          show-folder-hint
+          @open-room="(roomId) => emit('openRoom', roomId)"
+          @new-folder="openNewFolder"
+        />
+      </div>
+    </section>
+
+    <RoomFolderSection
+      v-for="folder in chat.sortedFolders"
+      :key="folder.id"
+      :folder="folder"
+      :rooms="roomsForFolder(folder.id)"
+      :collapsed="isCollapsed(`folder:${folder.id}`)"
+      @toggle="toggleSection(`folder:${folder.id}`)"
+      @open-room="(roomId) => emit('openRoom', roomId)"
+      @rename="openRenameFolder"
+      @delete="askDeleteFolder"
+      @new-folder-for-room="openNewFolder"
+    />
+
+    <section v-if="defaultPrivateRooms.length || newAgents.length || !allPrivateRooms.length" class="flex flex-col gap-1" aria-label="Agents">
       <button
         type="button"
         data-section-toggle="agents"
         :class="sectionHeaderClass"
-        :aria-expanded="!collapsed.agents"
+        :aria-expanded="!isCollapsed('agents')"
         :aria-controls="agentsSectionId"
         @click="toggleSection('agents')"
       >
-        <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="collapsed.agents ? '-rotate-90' : ''" aria-hidden="true" />
+        <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="isCollapsed('agents') ? '-rotate-90' : ''" aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate">Agents</span>
-        <Badge v-if="collapsed.agents && agentsUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ agentsUnread }}</Badge>
+        <Badge v-if="isCollapsed('agents') && agentsUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ agentsUnread }}</Badge>
       </button>
-      <div v-if="!collapsed.agents" :id="agentsSectionId" class="flex flex-col gap-1">
-        <!-- Status sits beside each button, not in its name: the name stays the room's name. -->
-        <div v-for="room in privateRooms" :key="room.id" class="relative">
-          <button
-            :class="itemClass(room.id === chat.currentRoomId)"
-            :aria-current="room.id === chat.currentRoomId ? 'page' : undefined"
-            :aria-describedby="working(room) ? `room-status-${room.id}` : undefined"
-            @click="emit('openRoom', room.id)"
-          >
-            <SpeakerAvatar :name="room.name" agent :working="working(room)" />
-            <span class="min-w-0 flex-1 truncate">{{ room.name }}</span>
-            <span v-if="working(room)" class="text-xs font-normal text-muted-foreground" aria-hidden="true">responding</span>
-            <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
-            <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
-          </button>
-          <span v-if="working(room)" :id="`room-status-${room.id}`" class="sr-only">Responding now</span>
-        </div>
+      <div v-if="!isCollapsed('agents')" :id="agentsSectionId" class="flex flex-col gap-1">
+        <RoomListItem
+          v-for="room in defaultPrivateRooms"
+          :key="room.id"
+          :room="room"
+          @open-room="(roomId) => emit('openRoom', roomId)"
+          @new-folder="openNewFolder"
+        />
         <button v-for="agent in newAgents" :key="agent.id" :class="itemClass(false)" @click="emit('openAgent', agent.id)">
           <SpeakerAvatar :name="agent.displayName" agent />
           <span class="min-w-0 flex-1 truncate">{{ agent.displayName }}</span>
         </button>
-        <p v-if="!privateRooms.length && !newAgents.length" class="px-3 text-sm text-muted-foreground">No agents yet.</p>
+        <p v-if="!allPrivateRooms.length && !newAgents.length" class="px-3 text-sm text-muted-foreground">No agents yet.</p>
       </div>
     </section>
 
-    <section v-if="directRooms.length || newPeople.length" class="flex flex-col gap-1" aria-label="Direct messages">
+    <section v-if="defaultDirectRooms.length || newPeople.length" class="flex flex-col gap-1" aria-label="Direct messages">
       <button
         type="button"
         data-section-toggle="people"
         :class="sectionHeaderClass"
-        :aria-expanded="!collapsed.people"
+        :aria-expanded="!isCollapsed('people')"
         :aria-controls="peopleSectionId"
         @click="toggleSection('people')"
       >
-        <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="collapsed.people ? '-rotate-90' : ''" aria-hidden="true" />
+        <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="isCollapsed('people') ? '-rotate-90' : ''" aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate">Direct messages</span>
-        <Badge v-if="collapsed.people && peopleUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ peopleUnread }}</Badge>
+        <Badge v-if="isCollapsed('people') && peopleUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ peopleUnread }}</Badge>
       </button>
-      <div v-if="!collapsed.people" :id="peopleSectionId" class="flex flex-col gap-1">
-        <div v-for="room in directRooms" :key="room.id" class="relative">
-          <button
-            :class="itemClass(room.id === chat.currentRoomId)"
-            :aria-current="room.id === chat.currentRoomId ? 'page' : undefined"
-            @click="emit('openRoom', room.id)"
-          >
-            <SpeakerAvatar :name="room.name" :presence="directPresence(room)" />
-            <span class="min-w-0 flex-1 truncate">{{ room.name }}</span>
-            <span v-if="directPresence(room) !== 'offline'" class="sr-only">{{ presenceLabel(directPresence(room)) }}</span>
-            <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
-            <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
-          </button>
-        </div>
-        <button v-if="newPeople.length" type="button" data-new-dm :class="itemClass(false)" @click="openNewMessage">
+      <div v-if="!isCollapsed('people')" :id="peopleSectionId" class="flex flex-col gap-1">
+        <RoomListItem
+          v-for="room in defaultDirectRooms"
+          :key="room.id"
+          :room="room"
+          @open-room="(roomId) => emit('openRoom', roomId)"
+          @new-folder="openNewFolder"
+        />
+        <button v-if="newPeople.length" type="button" data-new-dm :class="itemClass(false)" @click="pickingPerson = true">
           <span class="grid size-9 shrink-0 place-items-center rounded-person border border-dashed text-muted-foreground" aria-hidden="true"><Plus class="size-[1.125rem]" /></span>
           <span class="min-w-0 flex-1 truncate">New message</span>
         </button>
       </div>
     </section>
 
-    <Dialog :open="pickingPerson" @update:open="(open) => { if (!open) pickingPerson = false }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
-        <DialogHeader>
-          <DialogTitle>New message</DialogTitle>
-          <DialogDescription>Start a direct message with a member of your organization.</DialogDescription>
-        </DialogHeader>
-        <Input v-if="newPeople.length > 5" v-model="personQuery" type="search" placeholder="Search members…" autocomplete="off" />
-        <div class="grid max-h-[50dvh] gap-1.5 overflow-y-auto">
-          <button
-            v-for="person in filteredNewPeople"
-            :key="person.id"
-            type="button"
-            class="flex min-h-12 w-full items-center gap-3 rounded-xl border bg-card px-3.5 py-2 text-left font-semibold transition-colors hover:bg-muted/60"
-            @click="startDirectMessage(person.id)"
-          >
-            <SpeakerAvatar :name="person.displayName" :presence="chat.presenceOf(person.id)" />
-            <span class="min-w-0 flex-1 truncate">{{ person.displayName }}</span>
-            <span v-if="chat.presenceOf(person.id) !== 'offline'" class="text-xs font-normal text-muted-foreground">{{ presenceLabel(chat.presenceOf(person.id)) }}</span>
-          </button>
-          <p v-if="!filteredNewPeople.length" class="px-2 py-4 text-center text-sm text-muted-foreground">No matching members.</p>
-        </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="pickingPerson = false">Cancel</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-
-    <section v-if="sharedRooms.length || canStartRoom" class="flex flex-col gap-1" aria-label="Rooms">
+    <section v-if="defaultSharedRooms.length || canStartRoom" class="flex flex-col gap-1" aria-label="Rooms">
       <button
         type="button"
         data-section-toggle="shared"
         :class="sectionHeaderClass"
-        :aria-expanded="!collapsed.shared"
+        :aria-expanded="!isCollapsed('shared')"
         :aria-controls="sharedSectionId"
         @click="toggleSection('shared')"
       >
-        <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="collapsed.shared ? '-rotate-90' : ''" aria-hidden="true" />
+        <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="isCollapsed('shared') ? '-rotate-90' : ''" aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate">Rooms</span>
-        <Badge v-if="collapsed.shared && sharedUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ sharedUnread }}</Badge>
+        <Badge v-if="isCollapsed('shared') && sharedUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ sharedUnread }}</Badge>
       </button>
-      <div v-if="!collapsed.shared" :id="sharedSectionId" class="flex flex-col gap-1">
-        <div v-for="room in sharedRooms" :key="room.id" class="relative">
-          <button
-            :class="itemClass(room.id === chat.currentRoomId)"
-            :aria-current="room.id === chat.currentRoomId ? 'page' : undefined"
-            :aria-describedby="`room-status-${room.id}`"
-            @click="emit('openRoom', room.id)"
-          >
-            <span class="relative grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground" aria-hidden="true">
-              <Users class="size-[1.125rem]" />
-              <Transition name="ember"><span v-if="working(room)" class="ember" /></Transition>
-            </span>
-            <span class="flex min-w-0 flex-1 flex-col">
-              <span class="truncate">{{ room.name }}</span>
-              <span class="truncate text-xs font-normal text-muted-foreground" aria-hidden="true">{{ working(room) ? 'An agent is responding' : roomSummary(room) }}</span>
-            </span>
-            <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
-            <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
-          </button>
-          <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is responding now. ' : '' }}{{ roomSummary(room) }}</span>
-        </div>
+      <div v-if="!isCollapsed('shared')" :id="sharedSectionId" class="flex flex-col gap-1">
+        <RoomListItem
+          v-for="room in defaultSharedRooms"
+          :key="room.id"
+          :room="room"
+          @open-room="(roomId) => emit('openRoom', roomId)"
+          @new-folder="openNewFolder"
+        />
         <button v-if="canStartRoom" type="button" :class="itemClass(false)" @click="starting = true">
           <span class="grid size-9 shrink-0 place-items-center rounded-person border border-dashed text-muted-foreground" aria-hidden="true"><Plus class="size-[1.125rem]" /></span>
           <span class="min-w-0 flex-1 truncate">New room</span>
         </button>
       </div>
     </section>
-    <NewRoomDialog v-if="starting" @created="opened" @cancel="starting = false" />
 
     <section v-if="archivedRooms.length" class="flex flex-col gap-1" :aria-label="showArchived ? 'Archived' : undefined">
       <button
@@ -294,5 +326,20 @@ const sectionHeaderClass =
         </template>
       </div>
     </section>
+
+    <NewDirectMessageDialog v-model:open="pickingPerson" :people="newPeople" @select="startDirectMessage" />
+    <NewRoomDialog v-if="starting" @created="opened" @cancel="starting = false" />
+    <RoomFolderDialog v-model:open="folderDialogOpen" :folder="editingFolder" :assign-room-id="assignRoomId" />
+    <ConfirmDialog
+      v-model:open="deleteConfirmOpen"
+      variant="destructive"
+      :busy="deletingFolder"
+      title="Delete folder?"
+      :description="deleteFolderDescription"
+      confirm-label="Delete folder"
+      confirming-label="Deleting..."
+      confirm-test-id="confirm-delete-folder"
+      @confirm="handleDeleteFolder"
+    />
   </nav>
 </template>
