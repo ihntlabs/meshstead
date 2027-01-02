@@ -41,7 +41,7 @@ const reviewProviderId = useId()
 const reviewModelId = useId()
 
 const modelsQuery = useQuery({
-  queryKey: computed(() => ['admin', 'provider-models', reviewProvider.value] as const),
+  queryKey: computed(() => keys.providers.models(reviewProvider.value)),
   queryFn: () => listProviderModels(reviewProvider.value),
   enabled: computed(() => reviewProvider.value !== ''),
 })

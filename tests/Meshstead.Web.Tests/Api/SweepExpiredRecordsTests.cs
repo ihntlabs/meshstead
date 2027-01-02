@@ -4,6 +4,7 @@ using Meshstead.Connections;
 using Meshstead.Egress;
 using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Wolverine.Tracking;
@@ -333,5 +334,88 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.LoadAsync<RoomAudit>(freshRoomAudit.Id)).ShouldNotBeNull();
         (await q.LoadAsync<AgentAudit>(freshAgentAudit.Id)).ShouldNotBeNull();
         (await q.LoadAsync<DestinationAudit>(freshDestAudit.Id)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task sweep_prunes_ollama_model_pulls_and_ollama_audit_kinds_at_boundaries()
+    {
+        // Truncate to whole seconds so exact-boundary comparisons cannot flip when Postgres
+        // rounds 100ns JSONB ticks to 1us while Npgsql truncates the DateTimeOffset parameter.
+        var rawNow = f.Clock.GetUtcNow();
+        var now = new DateTimeOffset(rawNow.Year, rawNow.Month, rawNow.Day, rawNow.Hour, rawNow.Minute, rawNow.Second, TimeSpan.Zero);
+        var orgId = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var org = new Organization { Id = orgId, Name = "OllamaSweepOrg", AuditRetentionDays = 30 };
+
+        static OllamaModelPull MakePull(Guid orgId, Guid actor, string model, OllamaModelPullStatus status, DateTimeOffset updatedAt)
+        {
+            var id = Guid.NewGuid();
+            var isActive = status is OllamaModelPullStatus.Queued or OllamaModelPullStatus.Running;
+            return new OllamaModelPull
+            {
+                Id = id,
+                OrgId = orgId,
+                ProviderName = "ollama",
+                ModelName = model,
+                ActiveKey = isActive
+                    ? OllamaModelPull.LiveActiveKey("ollama", model)
+                    : OllamaModelPull.TerminalActiveKey("ollama", model, id),
+                Status = status,
+                Phase = status.ToString(),
+                RequestedBy = actor,
+                StartedAt = updatedAt - TimeSpan.FromMinutes(1),
+                UpdatedAt = updatedAt,
+                CompletedAt = isActive ? null : updatedAt,
+            };
+        }
+
+        var terminalExpired = MakePull(orgId, actor, "m-term-exp:latest", OllamaModelPullStatus.Succeeded, now - TimeSpan.FromDays(7));
+        var terminalFailedExpired = MakePull(orgId, actor, "m-fail-exp:latest", OllamaModelPullStatus.Failed, now - TimeSpan.FromDays(8));
+        var terminalFresh = MakePull(orgId, actor, "m-term-fresh:latest", OllamaModelPullStatus.Cancelled, now - TimeSpan.FromDays(7) + TimeSpan.FromMinutes(1));
+        var activeQueuedExpired = MakePull(orgId, actor, "m-q-exp:latest", OllamaModelPullStatus.Queued, now - TimeSpan.FromHours(6));
+        var activeRunningExpired = MakePull(orgId, actor, "m-r-exp:latest", OllamaModelPullStatus.Running, now - TimeSpan.FromHours(6) - TimeSpan.FromMinutes(5));
+        var activeRunningFresh = MakePull(orgId, actor, "m-r-fresh:latest", OllamaModelPullStatus.Running, now - TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1));
+
+        var oldAt = now - TimeSpan.FromDays(31);
+        var freshAt = now - TimeSpan.FromDays(10);
+        var oldStarted = OrgAudit.Of(orgId, OrgAuditKind.OllamaModelPullStarted, actor, oldAt);
+        var oldCancelled = OrgAudit.Of(orgId, OrgAuditKind.OllamaModelPullCancelled, actor, oldAt);
+        var oldRemoved = OrgAudit.Of(orgId, OrgAuditKind.OllamaModelRemoved, actor, oldAt);
+        var freshStarted = OrgAudit.Of(orgId, OrgAuditKind.OllamaModelPullStarted, actor, freshAt);
+        var freshCancelled = OrgAudit.Of(orgId, OrgAuditKind.OllamaModelPullCancelled, actor, freshAt);
+        var freshRemoved = OrgAudit.Of(orgId, OrgAuditKind.OllamaModelRemoved, actor, freshAt);
+
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(org);
+            session.Store(
+                terminalExpired,
+                terminalFailedExpired,
+                terminalFresh,
+                activeQueuedExpired,
+                activeRunningExpired,
+                activeRunningFresh);
+            session.Store(oldStarted, oldCancelled, oldRemoved, freshStarted, freshCancelled, freshRemoved);
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
+            .SendMessageAndWaitAsync(new SweepExpiredRecords(now));
+
+        await using var q = store.QuerySession();
+        (await q.LoadAsync<OllamaModelPull>(terminalExpired.Id)).ShouldBeNull();
+        (await q.LoadAsync<OllamaModelPull>(terminalFailedExpired.Id)).ShouldBeNull();
+        (await q.LoadAsync<OllamaModelPull>(terminalFresh.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<OllamaModelPull>(activeQueuedExpired.Id)).ShouldBeNull();
+        (await q.LoadAsync<OllamaModelPull>(activeRunningExpired.Id)).ShouldBeNull();
+        (await q.LoadAsync<OllamaModelPull>(activeRunningFresh.Id)).ShouldNotBeNull();
+
+        (await q.LoadAsync<OrgAudit>(oldStarted.Id)).ShouldBeNull();
+        (await q.LoadAsync<OrgAudit>(oldCancelled.Id)).ShouldBeNull();
+        (await q.LoadAsync<OrgAudit>(oldRemoved.Id)).ShouldBeNull();
+        (await q.LoadAsync<OrgAudit>(freshStarted.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<OrgAudit>(freshCancelled.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<OrgAudit>(freshRemoved.Id)).ShouldNotBeNull();
     }
 }

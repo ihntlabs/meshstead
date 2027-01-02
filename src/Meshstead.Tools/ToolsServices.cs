@@ -141,6 +141,9 @@ public static class ToolsServices
         services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeReadTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeWriteTool>();
         services.TryAddSingleton<Meshstead.Providers.ILocalProviderDiscovery, Meshstead.Providers.NoLocalProviderDiscovery>();
+        services.TryAddSingleton<Meshstead.Providers.OllamaPullCancellationRegistry>();
+        services.TryAddSingleton<Meshstead.Providers.IOllamaTransport, GuardedOllamaTransport>();
+        services.TryAddSingleton<Meshstead.Providers.IOllamaAdminClient, Meshstead.Providers.OllamaHttpAdminClient>();
         services.TryAddSingleton<Meshstead.Tools.Admin.IChannelConfigReloadNotifier, Meshstead.Tools.Admin.NoChannelConfigReloadNotifier>();
         services.AddScoped<Meshstead.Tools.Admin.AdminConfigRequestStore>();
         services.AddSingleton<ITool, Meshstead.Tools.Admin.AdminManageAgentTool>();

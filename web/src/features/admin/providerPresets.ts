@@ -1,3 +1,5 @@
+import type { ProviderSetting } from './api'
+
 /**
  * The common providers a new provider can start from. Each fills in a name and an address; most save as an
  * OpenAI-compatible provider, while Anthropic saves as `anthropic`, Gemini saves as `gemini`, and ChatGPT signs in as `chatgpt-account`.
@@ -29,14 +31,60 @@ export const providerPresets: ProviderPreset[] = [
   { id: 'other', label: 'Custom OpenAI-compatible', baseUrl: null, group: 'other' },
 ]
 
+/** Safely parses an http/https provider URL without throwing on malformed configuration strings. */
+export function normalizeProviderUrl(raw: string | null): URL | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    if (!parsed.hostname) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+const normalizedOriginPath = (parsed: URL) =>
+  `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, '')}`
+
+const HOSTED_PROVIDER_HOSTS = new Set(
+  providerPresets
+    .filter((p) => p.group === 'hosted')
+    .map((p) => normalizeProviderUrl(p.baseUrl)?.hostname.toLowerCase())
+    .filter((host): host is string => Boolean(host)),
+)
+
 /** The name a preset suggests: its id, or nothing for Custom. */
 export const suggestedName = (p: ProviderPreset) => (p.group === 'other' ? '' : p.id)
 
 /** The preset an existing provider's address matches, if any. */
 export function presetFor(baseUrl: string | null): ProviderPreset | null {
-  if (!baseUrl) return null
-  const url = baseUrl.trim().replace(/\/+$/, '')
-  return providerPresets.find((p) => p.baseUrl === url) ?? null
+  const parsed = normalizeProviderUrl(baseUrl)
+  if (!parsed) return null
+  const target = normalizedOriginPath(parsed)
+  return providerPresets.find((p) => {
+    const presetUrl = normalizeProviderUrl(p.baseUrl)
+    return presetUrl !== null && normalizedOriginPath(presetUrl) === target
+  }) ?? null
+}
+
+/** True when a provider may expose Ollama's model inventory, pull, and remove controls. */
+export function isOllamaCandidateProvider(p: ProviderSetting): boolean {
+  if (p.kind !== 'openai-compatible' || p.keyUnreadable) return false
+  const parsed = normalizeProviderUrl(p.baseUrl)
+  if (!parsed) return false
+  if (HOSTED_PROVIDER_HOSTS.has(parsed.hostname.toLowerCase())) return false
+  if (presetFor(p.baseUrl)?.id === 'lmstudio') return false
+  if (
+    parsed.port === '1234'
+    && !p.name.toLowerCase().includes('ollama')
+    && !parsed.pathname.toLowerCase().includes('ollama')
+  ) {
+    return false
+  }
+  return true
 }
 
 /** Resolves the best matching preset for an existing provider setting (fixing edit-mode preset drift). */

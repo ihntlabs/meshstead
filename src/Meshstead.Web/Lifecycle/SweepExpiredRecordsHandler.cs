@@ -5,6 +5,7 @@ using Meshstead.Connections;
 using Meshstead.Egress;
 using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Wolverine.Marten;
@@ -28,6 +29,8 @@ public static class SweepExpiredRecordsHandler
     public static readonly TimeSpan TokenRetention = TimeSpan.FromDays(30);
     public static readonly TimeSpan TurnLeaseRetention = TimeSpan.FromDays(1);
     public static readonly TimeSpan OAuthRevocationRetention = TimeSpan.FromDays(7);
+    public static readonly TimeSpan OllamaPullTerminalRetention = TimeSpan.FromDays(7);
+    public static readonly TimeSpan OllamaPullStaleActiveRetention = TimeSpan.FromHours(6);
 
     public static async Task<SweepExpiredRecordsLoaded> LoadAsync(
         SweepExpiredRecords m,
@@ -50,6 +53,8 @@ public static class SweepExpiredRecordsHandler
         var watchCutoff = now - BackgroundWatchRetention;
         var tokenCutoff = now - TokenRetention;
         var turnLeaseCutoff = now - TurnLeaseRetention;
+        var ollamaPullTerminalCutoff = now - OllamaPullTerminalRetention;
+        var ollamaPullActiveCutoff = now - OllamaPullStaleActiveRetention;
 
         var ops = new List<IMartenOp>
         {
@@ -62,6 +67,9 @@ public static class SweepExpiredRecordsHandler
             MartenOps.DeleteWhere<ChannelLinkCode>(c => (c.UsedAt != null && c.UsedAt <= tokenCutoff) || c.ExpiresAt <= tokenCutoff),
             MartenOps.DeleteWhere<EmailVerificationToken>(t => (t.UsedAt != null && t.UsedAt <= tokenCutoff) || t.ExpiresAt <= tokenCutoff),
             MartenOps.DeleteWhere<TurnLeaseRecord>(l => l.UpdatedAt <= turnLeaseCutoff),
+            MartenOps.DeleteWhere<OllamaModelPull>(p =>
+                ((p.Status != OllamaModelPullStatus.Queued && p.Status != OllamaModelPullStatus.Running) && p.UpdatedAt <= ollamaPullTerminalCutoff)
+                || ((p.Status == OllamaModelPullStatus.Queued || p.Status == OllamaModelPullStatus.Running) && p.UpdatedAt <= ollamaPullActiveCutoff)),
         };
         ops.AddRange(OAuthRevocationStore.DeleteOps(loaded.ExpiredRevocations));
 

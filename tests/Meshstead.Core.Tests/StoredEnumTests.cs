@@ -3,6 +3,7 @@ using Meshstead.Boards;
 using Meshstead.Channels;
 using Meshstead.Delivery;
 using Meshstead.Orgs;
+using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Subagents;
@@ -170,7 +171,18 @@ public class StoredEnumTests
     [InlineData(OrgAuditKind.PersonErased, 21)]
     [InlineData(OrgAuditKind.AuditRetentionUpdated, 22)]
     [InlineData(OrgAuditKind.PersonTotpReset, 23)]
+    [InlineData(OrgAuditKind.OllamaModelPullStarted, 24)]
+    [InlineData(OrgAuditKind.OllamaModelPullCancelled, 25)]
+    [InlineData(OrgAuditKind.OllamaModelRemoved, 26)]
     public void org_audit_kind_numbers_never_change(OrgAuditKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(OllamaModelPullStatus.Queued, 0)] // OllamaModelPull
+    [InlineData(OllamaModelPullStatus.Running, 1)]
+    [InlineData(OllamaModelPullStatus.Succeeded, 2)]
+    [InlineData(OllamaModelPullStatus.Failed, 3)]
+    [InlineData(OllamaModelPullStatus.Cancelled, 4)]
+    public void ollama_model_pull_status_numbers_never_change(OllamaModelPullStatus value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
     [InlineData(Meshstead.Egress.WorkspaceEgressGrantScope.Temporary, 0)]

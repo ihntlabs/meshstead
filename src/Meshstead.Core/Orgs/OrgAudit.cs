@@ -31,6 +31,9 @@ public enum OrgAuditKind
     PersonErased = 21,
     AuditRetentionUpdated = 22,
     PersonTotpReset = 23,
+    OllamaModelPullStarted = 24,
+    OllamaModelPullCancelled = 25,
+    OllamaModelRemoved = 26,
 }
 
 /// <summary>

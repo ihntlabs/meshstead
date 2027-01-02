@@ -125,4 +125,66 @@ describe('AuditLogTab', () => {
 
     expect(errorWrapper.get('[data-audit-error]').text()).toContain('Audit store offline')
   })
+
+  it('renders readable labels for Ollama model audit events', async () => {
+    const ollamaAuditRows = [
+      {
+        id: 'o1',
+        category: 'org',
+        kind: 'OllamaModelPullStarted',
+        actor: 'p-admin',
+        subject: null,
+        roomId: null,
+        jobId: null,
+        agentId: null,
+        host: null,
+        port: null,
+        at: '2026-12-10T16:00:00Z',
+      },
+      {
+        id: 'o2',
+        category: 'org',
+        kind: 'OllamaModelPullCancelled',
+        actor: 'p-admin',
+        subject: null,
+        roomId: null,
+        jobId: null,
+        agentId: null,
+        host: null,
+        port: null,
+        at: '2026-12-10T16:01:00Z',
+      },
+      {
+        id: 'o3',
+        category: 'org',
+        kind: 'OllamaModelRemoved',
+        actor: 'p-admin',
+        subject: null,
+        roomId: null,
+        jobId: null,
+        agentId: null,
+        host: null,
+        port: null,
+        at: '2026-12-10T16:02:00Z',
+      },
+    ]
+
+    stubApi({
+      'GET /api/people': { status: 200, body: samplePeople },
+      'GET /api/admin/audit-log': { status: 200, body: ollamaAuditRows },
+    } satisfies Record<string, Route>)
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(AuditLogTab, {
+      global: { plugins: [pinia, queryPlugin(testQueryClient())] },
+    })
+    for (let i = 0; i < 4; i++) await flush()
+
+    const rows = wrapper.findAll('tr[data-audit-row]')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]!.text()).toContain('Started Ollama model pull')
+    expect(rows[1]!.text()).toContain('Cancelled Ollama model pull')
+    expect(rows[2]!.text()).toContain('Removed Ollama model')
+  })
 })

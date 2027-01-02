@@ -170,7 +170,7 @@ export function useAgents() {
   const isNew = computed(() => editing.value === null)
 
   const providerModelsQuery = useQuery({
-    queryKey: computed(() => ['providers', 'models', form.value.provider] as const),
+    queryKey: computed(() => keys.providers.models(form.value.provider)),
     queryFn: () => listProviderModels(form.value.provider),
     enabled: computed(() => Boolean(form.value.provider)),
     retry: false,

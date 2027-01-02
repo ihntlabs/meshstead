@@ -46,6 +46,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestKlipy Klipy { get; } = new();
     public TestImageGen ImageGen { get; } = new();
     public TestDecisionTransport Decisions { get; } = new();
+    public TestOllamaTransport Ollama { get; } = new();
     public TestOAuthTokenRevoker OAuthRevoker { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="SaveGate{T}"/>). Disarmed unless a test arms it.</summary>
     public SaveGate<Meshstead.Tools.SharedList> ListGate { get; } = new();
@@ -203,6 +204,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.AddSingleton<Meshstead.Web.Chat.IKlipyClient>(Klipy);
                 services.AddSingleton<Meshstead.ImageGen.IImageGenTransport>(ImageGen);
                 services.AddSingleton<Meshstead.Decisions.IDecisionTransport>(Decisions);
+                services.AddSingleton<IOllamaTransport>(Ollama);
                 services.AddSingleton<Meshstead.Web.OAuth.IOAuthTokenRevoker>(OAuthRevoker);
                 services.AddSingleton<ISandboxClient>(Sandbox);
                 services.AddSingleton<Meshstead.WorkspaceBindings.ISshHostProber>(sp =>
@@ -313,6 +315,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Klipy.Reset();
         ImageGen.Reset();
         Decisions.Reset();
+        Ollama.Reset();
         OAuthRevoker.Reset();
         Sandbox.Reset();
         MailCalTcpOverride = null;
