@@ -647,6 +647,11 @@ builder.Services.AddMarten(sp =>
         // Read and written only by NetworkUseStore.
         opts.Schema.For<NetworkUse>().Index(n => new { n.Scope, n.ClosedAt }).Index(n => n.ClosedAt).Index(n => n.ThreadId).Index(n => n.RoomId);
         opts.Schema.For<StoredProvider>();
+        opts.Schema.For<OllamaModelPull>()
+            .Index(p => new { p.OrgId, p.ProviderName })
+            .Index(p => p.UpdatedAt)
+            .UniqueIndex(UniqueIndexType.Computed, OllamaModelPull.UniqueActiveIndex, p => p.OrgId, p => p.ActiveKey)
+            .UseOptimisticConcurrency(true);
         // A linked ChatGPT account's tokens, encrypted; one per org.
         opts.Schema.For<Meshstead.Providers.ChatGpt.ChatGptAccountTokens>().UniqueIndex(t => t.OrgId);
         // Personal API keys: looked up by SHA-256 hash on Bearer auth, listed by person.
@@ -848,6 +853,7 @@ builder.Services.AddMarten(sp =>
             [Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex] = ("A browser profile for this scope was saved at the same moment.", "a browser profile scope"),
             [Meshstead.WorkspaceBindings.WorkspaceBindingStore.UniqueIndex] = ("A workspace binding for this workspace was saved at the same moment.", "a workspace binding"),
             [Meshstead.Agents.ExternalAgentSessionStore.UniqueIndex] = ("An external agent session for this thread was saved at the same moment.", "an external agent session"),
+            [OllamaModelPull.UniqueActiveIndex] = ("This model is already being pulled for this provider.", "an active Ollama model pull"),
         };
         opts.Advanced.ExceptionTransforms.AddTransform(new UniqueConstraintConflictTransform(uniqueConflicts));
 
@@ -880,6 +886,7 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.Add(new StepTimeoutPolicy((int)SkillReviewSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(ReviewSkills)));
     opts.Policies.Add(new StepTimeoutPolicy((int)Meshstead.Memories.MemoryLearningSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(Meshstead.Memories.LearnFromChat), typeof(ReconcileMemories)));
     opts.Policies.Add(new StepTimeoutPolicy(120, typeof(EmbedKnowledgeDocument)));
+    opts.Policies.Add(new StepTimeoutPolicy(7260, typeof(RunOllamaModelPull)));
     opts.Policies.Add(new StepTimeoutPolicy(
         120,
         typeof(Meshstead.Web.Lifecycle.DeleteThread),
@@ -975,6 +982,9 @@ builder.Host.UseWolverine(opts =>
     // Knowledge document embedding runs on its own durable queue, two at a time, so bulk uploads don't starve turns or tools.
     opts.PublishMessage<EmbedKnowledgeDocument>().ToLocalQueue("knowledge-embeddings");
     opts.LocalQueue("knowledge-embeddings").UseDurableInbox().MaximumParallelMessages(2);
+    // Ollama model pulls stream long downloads on their own durable queue, capped at 3 matching the per-org active pull limit.
+    opts.PublishMessage<RunOllamaModelPull>().ToLocalQueue("ollama-pulls");
+    opts.LocalQueue("ollama-pulls").UseDurableInbox().MaximumParallelMessages(OllamaModelPull.MaxActivePullsPerOrg);
     // Card workflow sagas are partitioned by CardId so one card's dispatch/turn/comment events serialize cleanly.
     // Note: per-card partitioning does not serialize two different cards racing on board.MaxConcurrentDispatches (soft cap).
     opts.MessagePartitioning

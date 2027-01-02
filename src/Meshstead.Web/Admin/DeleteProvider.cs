@@ -34,15 +34,36 @@ public static class DeleteProviderEndpoint
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/providers/{name}"), EmptyResponse]
     public static async Task Delete(string name, [Entity("name", Required = false)] StoredProvider? existing, [NotBody] Person caller,
-        IDocumentSession session, ChatGptAccounts accounts, ChatGptAuth auth, ChatGptSignIns signIns, CancellationToken ct)
+        IDocumentSession session, ChatGptAccounts accounts, ChatGptAuth auth, ChatGptSignIns signIns,
+        OllamaPullCancellationRegistry ollamaPulls, TimeProvider clock, CancellationToken ct)
     {
         // Under the org lock, with a linked account's tokens in the same commit. The session it held is revoked only once that
         // commit is in, so a failed commit never leaves a removed-looking provider whose account still works, or the reverse.
         var revocation = await accounts.DeleteAsync(session, caller.OrgId, name, ct);
+        var activePulls = await session.Query<OllamaModelPull>()
+            .Where(p => p.OrgId == existing!.OrgId
+                && p.ProviderName == existing.Id
+                && (p.Status == OllamaModelPullStatus.Queued || p.Status == OllamaModelPullStatus.Running))
+            .ToListAsync(ct);
+        if (activePulls.Count > 0)
+        {
+            var now = clock.GetUtcNow();
+            foreach (var pull in activePulls)
+            {
+                pull.Status = OllamaModelPullStatus.Cancelled;
+                pull.Phase = "Cancelled";
+                pull.Error = null;
+                pull.ActiveKey = OllamaModelPull.TerminalActiveKey(pull.ProviderName, pull.ModelName, pull.Id);
+                pull.CompletedAt = now;
+                pull.UpdatedAt = now;
+                session.Update(pull);
+            }
+        }
         session.Delete(existing!);
         signIns.DropFor(caller.OrgId, name);
         // Idiom deviation: commits Marten deletion before revoking the upstream ChatGPT account session so a failed commit never revokes an active provider.
         await session.SaveChangesAsync(ct);
+        ollamaPulls.CancelForProvider(existing!.OrgId, existing.Id);
         if (revocation is not null) await auth.RevokeAsync(revocation, CancellationToken.None);
     }
 }
