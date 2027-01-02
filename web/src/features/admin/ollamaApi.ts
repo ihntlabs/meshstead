@@ -91,6 +91,8 @@ function canonicalOllamaKey(raw: string): string {
     value = value.slice('registry.ollama.ai/library/'.length)
   } else if (value.startsWith('library/')) {
     value = value.slice('library/'.length)
+  } else if (value.startsWith('huggingface.co/')) {
+    value = `hf.co/${value.slice('huggingface.co/'.length)}`
   }
   const atIndex = value.indexOf('@')
   if (atIndex !== -1) return value

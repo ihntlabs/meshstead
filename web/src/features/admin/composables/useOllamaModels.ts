@@ -53,7 +53,11 @@ export function useOllamaModels(providerName: Ref<string>, open: Ref<boolean>) {
     refetchInterval: (query) => {
       if (!open.value || !providerName.value) return false
       if (query.state.status === 'error') {
-        return localHasActivePull.value ? PULL_ERROR_BACKOFF_MS : false
+        const shouldRecover =
+          localHasActivePull.value
+          || awaitingPullId.value !== null
+          || query.state.data === undefined
+        return shouldRecover ? PULL_ERROR_BACKOFF_MS : false
       }
       if (query.state.data?.some((p) => isOllamaPullActive(p.status))) {
         return PULL_POLL_MS
@@ -130,12 +134,22 @@ export function useOllamaModels(providerName: Ref<string>, open: Ref<boolean>) {
       pullError.value = null
     },
     onSuccess: ({ accepted, targetProvider }) => {
+      const isActive = isOllamaPullActive(accepted.status)
       if (providerName.value === targetProvider) {
         modelInput.value = ''
         pullError.value = null
         seenStatuses.set(accepted.id, accepted.status)
-        awaitingPullId.value = isOllamaPullActive(accepted.status) ? accepted.id : null
-        localHasActivePull.value = true
+        if (isActive) {
+          awaitingPullId.value = accepted.id
+          localHasActivePull.value = true
+        } else {
+          awaitingPullId.value = null
+        }
+      }
+      if (accepted.status === 'Succeeded') {
+        void queryClient.invalidateQueries({ queryKey: keys.providers.ollamaModels(targetProvider) })
+        void queryClient.invalidateQueries({ queryKey: keys.providers.models(targetProvider) })
+        toast.success(`${accepted.model} is ready on ${targetProvider}.`)
       }
       void queryClient.invalidateQueries({ queryKey: keys.providers.ollamaPulls(targetProvider) })
     },

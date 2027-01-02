@@ -142,6 +142,8 @@ describe('Ollama candidate helpers and formatting', () => {
     expect(normalizeOllamaModelInput('OLLAMA RUN nomic-embed-text')).toBe('nomic-embed-text')
     expect(ollamaModelsEquivalent('llama3.2', 'llama3.2:latest')).toBe(true)
     expect(ollamaModelsEquivalent('library/llama3.2', 'llama3.2:latest')).toBe(true)
+    expect(ollamaModelsEquivalent('huggingface.co/bartowski/Llama-3.2-3B-GGUF:Q4_K_M', 'hf.co/bartowski/Llama-3.2-3B-GGUF:Q4_K_M')).toBe(true)
+    expect(ollamaModelsEquivalent('HuggingFace.co/Owner/Repo:Q8_0', 'HF.CO/owner/repo:q8_0')).toBe(true)
     expect(ollamaModelsEquivalent('llama3.2:3b', 'llama3.2:7b')).toBe(false)
   })
 })
@@ -473,5 +475,141 @@ describe('OllamaModelsDialog and ProvidersPage integration', () => {
 
     const input = document.body.querySelector('[data-ollama-pull-input]') as HTMLInputElement
     expect(document.activeElement).not.toBe(input)
+  })
+
+  it('shows unreferenced ConfirmDialog copy without agent or capability warning', async () => {
+    stubApi({
+      'GET /api/admin/providers/ollama/ollama/models': {
+        status: 200,
+        body: { provider: 'ollama', status: 'Ok', models: [makeModel({ model: 'tinyllama:latest' })], error: null },
+      },
+      'GET /api/admin/providers/ollama/ollama/pulls': { status: 200, body: [] },
+    })
+
+    track(mount(OllamaModelsDialog, {
+      props: { provider: ollamaProvider, open: true },
+      global: { plugins: [queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    }))
+    for (let i = 0; i < 5; i++) await flush()
+
+    ;(document.body.querySelector('[data-remove-ollama-model="tinyllama:latest"]') as HTMLButtonElement).click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('You can pull it again later if needed.')
+    expect(text).not.toContain('Requests using this model will fail')
+  })
+
+  it('retries failed pulls via POST and re-arms polling', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    let pullsResponse: OllamaModelPull[] = [
+      makePull({ id: 'pull-failed', model: 'mistral:7b', status: 'Failed', phase: 'Failed', error: 'Registry timeout' }),
+    ]
+    const stub = stubApi({
+      'GET /api/admin/providers/ollama/ollama/models': {
+        status: 200,
+        body: { provider: 'ollama', status: 'Ok', models: [], error: null },
+      },
+      get 'GET /api/admin/providers/ollama/ollama/pulls'() {
+        return { status: 200, body: pullsResponse }
+      },
+      'POST /api/admin/providers/ollama/ollama/pulls': {
+        status: 202,
+        body: {
+          id: 'pull-retry',
+          provider: 'ollama',
+          model: 'mistral:7b',
+          status: 'Queued',
+          phase: 'Queued',
+          startedAt: '2026-12-10T10:05:00Z',
+          url: '/api/admin/providers/ollama/ollama/pulls',
+        },
+      },
+    })
+
+    track(mount(OllamaModelsDialog, {
+      props: { provider: ollamaProvider, open: true },
+      global: { plugins: [queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    }))
+    for (let i = 0; i < 5; i++) await flush()
+
+    const callsBeforeRetry = stub.calls.filter((c) => c === 'GET /api/admin/providers/ollama/ollama/pulls').length
+    ;(document.body.querySelector('[data-retry-pull="pull-failed"]') as HTMLButtonElement).click()
+    for (let i = 0; i < 5; i++) await flush()
+
+    const postCall = stub.fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(JSON.parse(postCall![1]!.body as string)).toEqual({ model: 'mistral:7b' })
+
+    pullsResponse = [makePull({ id: 'pull-retry', model: 'mistral:7b', status: 'Running', percent: 15 })]
+    await vi.advanceTimersByTimeAsync(1300)
+    for (let i = 0; i < 5; i++) await flush()
+    expect(stub.calls.filter((c) => c === 'GET /api/admin/providers/ollama/ollama/pulls').length).toBeGreaterThan(callsBeforeRetry)
+  })
+
+  it('retains filter query across a models refetch', async () => {
+    const models = [
+      makeModel({ model: 'llama3.2:3b' }),
+      makeModel({ model: 'qwen2.5:7b' }),
+      makeModel({ model: 'mistral:7b' }),
+      makeModel({ model: 'phi4:14b' }),
+      makeModel({ model: 'gemma3:4b' }),
+    ]
+    stubApi({
+      'GET /api/admin/providers/ollama/ollama/models': {
+        status: 200,
+        body: { provider: 'ollama', status: 'Ok', models, error: null },
+      },
+      'GET /api/admin/providers/ollama/ollama/pulls': { status: 200, body: [] },
+    })
+
+    track(mount(OllamaModelsDialog, {
+      props: { provider: ollamaProvider, open: true },
+      global: { plugins: [queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    }))
+    for (let i = 0; i < 5; i++) await flush()
+
+    const filter = document.body.querySelector('[data-ollama-filter-input]') as HTMLInputElement
+    filter.value = 'qwen'
+    filter.dispatchEvent(new Event('input'))
+    await flush()
+    expect(document.body.querySelectorAll('[data-ollama-model-row]')).toHaveLength(1)
+
+    ;(document.body.querySelector('[data-ollama-refresh]') as HTMLButtonElement).click()
+    for (let i = 0; i < 5; i++) await flush()
+    expect((document.body.querySelector('[data-ollama-filter-input]') as HTMLInputElement).value).toBe('qwen')
+    expect(document.body.querySelectorAll('[data-ollama-model-row]')).toHaveLength(1)
+  })
+
+  it('keeps polling with backoff when initial GET /pulls fails and recovers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    let failInitial = true
+    const stub = stubApi({
+      'GET /api/admin/providers/ollama/ollama/models': {
+        status: 200,
+        body: { provider: 'ollama', status: 'Ok', models: [], error: null },
+      },
+      get 'GET /api/admin/providers/ollama/ollama/pulls'() {
+        if (failInitial) return { status: 500, body: { title: 'Temporary outage' } }
+        return { status: 200, body: [makePull({ id: 'pull-recovered', status: 'Running', percent: 30 })] }
+      },
+    })
+
+    track(mount(OllamaModelsDialog, {
+      props: { provider: ollamaProvider, open: true },
+      global: { plugins: [queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    }))
+    for (let i = 0; i < 5; i++) await flush()
+
+    expect(stub.calls.filter((c) => c === 'GET /api/admin/providers/ollama/ollama/pulls')).toHaveLength(1)
+    failInitial = false
+    await vi.advanceTimersByTimeAsync(2600)
+    for (let i = 0; i < 5; i++) await flush()
+
+    expect(stub.calls.filter((c) => c === 'GET /api/admin/providers/ollama/ollama/pulls').length).toBeGreaterThanOrEqual(2)
+    expect(document.body.querySelector('[data-ollama-pull-row="pull-recovered"]')).not.toBeNull()
   })
 })
