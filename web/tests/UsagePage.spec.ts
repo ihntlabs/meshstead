@@ -43,6 +43,7 @@ const defaultCostGovernance = () => ({
   overrides: [],
   updatedAt: null,
   updatedBy: null,
+  enforceHardCaps: false,
 })
 
 async function mountPage(rows: unknown, jobsPaused = false, put: Route = { status: 204 }, adminJobs: unknown[] = [], extra: Record<string, Route> = {}) {
@@ -476,6 +477,7 @@ describe('UsagePage', () => {
           overrides: [],
           updatedAt: '2026-12-10T00:00:00Z',
           updatedBy: 'p1',
+          enforceHardCaps: false,
         },
       },
     })
@@ -505,6 +507,106 @@ describe('UsagePage', () => {
       monthlyPerPersonCapUsd: 25,
       alertThresholdPercent: 85,
       overrides: [],
+      enforceHardCaps: false,
     })
+  })
+
+  it('shows Alert only vs Hard cap active badge driven by saved config and syncs on refetch', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const routes: Record<string, Route> = {
+      'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/admin/cost-summary': { status: 200, body: emptyCostSummary() },
+      'GET /api/admin/cost-governance': {
+        status: 200,
+        body: {
+          ...defaultCostGovernance(),
+          dailyOrgCapUsd: 25,
+          enforceHardCaps: false,
+        },
+      },
+      'PUT /api/admin/cost-governance': {
+        status: 200,
+        body: {
+          ...defaultCostGovernance(),
+          dailyOrgCapUsd: 25,
+          enforceHardCaps: true,
+        },
+      },
+      'GET /api/jobs': { status: 200, body: jobRows(false) },
+      'GET /api/admin/jobs': { status: 200, body: [] },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    }
+    const stub = stubApi(routes)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-cap-mode-badge]').text()).toBe('Alert only')
+    const sw = wrapper.get('[data-cap-enforce]')
+    expect(sw.attributes('data-state')).toBe('unchecked')
+
+    // Toggling the unsaved switch does not change the saved-config badge until saved & refetched.
+    await sw.trigger('click')
+    await flush()
+    expect(sw.attributes('data-state')).toBe('checked')
+    expect(wrapper.get('[data-cap-mode-badge]').text()).toBe('Alert only')
+
+    routes['GET /api/admin/cost-governance'] = {
+      status: 200,
+      body: {
+        ...defaultCostGovernance(),
+        dailyOrgCapUsd: 25,
+        enforceHardCaps: true,
+      },
+    }
+
+    await wrapper.get('[data-cost-governance-card] form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = stub.fetchMock.mock.calls.find(([url, init]) => init?.method === 'PUT' && String(url).endsWith('/api/admin/cost-governance'))
+    expect(JSON.parse(put![1]!.body as string)).toMatchObject({
+      dailyOrgCapUsd: 25,
+      enforceHardCaps: true,
+    })
+    expect(wrapper.get('[data-cap-mode-badge]').text()).toBe('Hard cap active')
+  })
+
+  it('wires Label for associations on all 5 cost governance controls', async () => {
+    const { wrapper } = await mountPage([])
+
+    const selectors = [
+      '[data-cap-daily]',
+      '[data-cap-monthly]',
+      '[data-cap-person]',
+      '[data-cap-threshold]',
+      '[data-cap-enforce]',
+    ]
+    const seenIds = new Set<string>()
+    for (const sel of selectors) {
+      const control = wrapper.get(sel)
+      const id = control.attributes('id')
+      expect(id, sel).toBeTruthy()
+      expect(seenIds.has(id!), sel).toBe(false)
+      seenIds.add(id!)
+      expect(wrapper.find(`label[for="${id}"]`).exists(), sel).toBe(true)
+    }
+  })
+
+  it('rejects enabling hard cap enforcement when all three USD caps are empty', async () => {
+    const { wrapper, fetchMock } = await mountPage([])
+
+    await wrapper.get('[data-cap-enforce]').trigger('click')
+    await flush()
+    await wrapper.get('[data-cost-governance-card] form').trigger('submit')
+    await flush()
+
+    expect(wrapper.get('[data-cap-validation-error]').text()).toBe(
+      'Set at least one daily or monthly USD cap before turning on hard cap enforcement.',
+    )
+    const put = fetchMock.mock.calls.find(([url, init]) => init?.method === 'PUT' && String(url).endsWith('/api/admin/cost-governance'))
+    expect(put).toBeUndefined()
   })
 })

@@ -65,6 +65,7 @@ public static class ChatCompletionsEndpoint
         [NotBody] Person caller,
         HttpContext httpContext,
         IQuerySession session,
+        ISpendCapEnforcer spendCaps,
         CancellationToken ct)
     {
         var defaultAgent = httpContext.User.FindFirstValue(ApiKeyAuthenticationHandler.DefaultAgentClaim);
@@ -73,7 +74,7 @@ public static class ChatCompletionsEndpoint
             sessionKey = req.User;
 
         return OpenAiTurnBridge.LoadTargetAsync(
-            session, caller, req.Model, defaultAgent, sessionKey, previousResponseId: null, ct);
+            session, caller, req.Model, defaultAgent, sessionKey, previousResponseId: null, spendCaps, ct);
     }
 
     public static (IResult, ValidatedPrompt?) Validate(ChatCompletionRequest req, [NotBody] OpenAiTurnTarget target)
@@ -159,9 +160,13 @@ public static class ChatCompletionsEndpoint
                         return Results.Empty;
 
                     case OpenAiStreamEvent.Failed f:
+                        var isCap = SpendCapMessages.IsSpendCapReason(f.Detail);
                         await OpenAiInputFormat.WriteSseDataAsync(
                             httpContext.Response,
-                            new OpenAiErrorEnvelope(new OpenAiErrorBody(f.UserMessage, "server_error")),
+                            new OpenAiErrorEnvelope(new OpenAiErrorBody(
+                                f.UserMessage,
+                                isCap ? "insufficient_quota" : "server_error",
+                                isCap ? "spend_cap_exceeded" : null)),
                             ct);
                         await httpContext.Response.WriteAsync("data: [DONE]\n\n", ct);
                         await httpContext.Response.Body.FlushAsync(ct);
@@ -172,9 +177,19 @@ public static class ChatCompletionsEndpoint
             return Results.Empty;
         }
 
-        var (ok, text, errorMessage) = await OpenAiTurnBridge.CollectTurnAsync(sub, ct);
+        var (ok, text, errorMessage, errorDetail) = await OpenAiTurnBridge.CollectTurnAsync(sub, ct);
         if (!ok)
+        {
+            if (SpendCapMessages.IsSpendCapReason(errorDetail))
+            {
+                return OpenAiInputFormat.Error(
+                    StatusCodes.Status429TooManyRequests,
+                    errorMessage ?? SpendCapMessages.StripPrefix(errorDetail!),
+                    "insufficient_quota",
+                    "spend_cap_exceeded");
+            }
             return OpenAiInputFormat.Error(StatusCodes.Status502BadGateway, errorMessage ?? "Agent turn failed.", "server_error");
+        }
 
         return TypedResults.Json(
             new ChatCompletionResponse(

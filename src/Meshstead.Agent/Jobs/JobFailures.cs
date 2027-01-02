@@ -310,6 +310,26 @@ public static class JobFailures
         return Post(job, owner, agent, room, briefs, [(JobIds.NoticeId(runId, "over-budget"), text)], ops, now);
     }
 
+    /// <summary>
+    /// A run skipped (or stopped mid-run) because a hard spend cap is active: one plain-copy notice per UTC day,
+    /// zero fault-streak increment, zero retry-ladder burn, and zero <see cref="JobOutage"/> opened.
+    /// </summary>
+    public static (List<IMartenOp>, OutgoingMessages) OverSpendCap(Job job, JobLast? before, Guid runId, string reason, Person? owner,
+        AgentDefinition? agent, Room? room, IEventStream<ConversationThread>? briefs, List<IMartenOp> ops, DateTimeOffset now)
+    {
+        var expectedError = JobRuns.OverSpendCap(job, reason);
+        if (before is { Outcome: JobOutcomes.OverBudget } last
+            && last.RanAt.UtcDateTime.Date == now.UtcDateTime.Date
+            && string.Equals(last.Error, expectedError, StringComparison.Ordinal))
+        {
+            return (ops, []);
+        }
+        var text = JobRuns.IsSpent(job)
+            ? $"{job.Name}: {reason} A one-time job isn't run again; make a new one to run it."
+            : $"{job.Name}: {reason}";
+        return Post(job, owner, agent, room, briefs, [(JobIds.NoticeId(runId, "spend-cap"), text)], ops, now);
+    }
+
     // No promise of a later note: an outage that nothing closes (its only job finished, or was paused) goes stale without one.
     private static string Opened(string name) =>
         $"Scheduled jobs here couldn't run just now, starting with {name}. Each is tried again at its next time.";

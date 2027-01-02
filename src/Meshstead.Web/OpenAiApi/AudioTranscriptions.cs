@@ -40,6 +40,7 @@ public static class AudioTranscriptionsEndpoint
     [RequestFormLimits(MultipartBodyLengthLimit = VoiceSettings.MaxAllowedAudioBytes + 65_536)]
     public static async Task<IResult> Post(
         HttpRequest request,
+        [NotBody] Person caller,
         [NotBody] VoiceResolution resolution,
         VoiceService voice,
         CancellationToken ct)
@@ -78,6 +79,8 @@ public static class AudioTranscriptionsEndpoint
         await using var stream = file.OpenReadStream();
         var result = await voice.TranscribeAsync(
             resolution,
+            caller.OrgId,
+            caller.Id,
             stream,
             file.Length,
             file.FileName,
@@ -105,6 +108,7 @@ public static class AudioTranscriptionsEndpoint
     {
         VoiceFailureKind.NotEnabled => OpenAiInputFormat.Error(StatusCodes.Status400BadRequest, message, "invalid_request_error"),
         VoiceFailureKind.AudioTooLarge => OpenAiInputFormat.Error(StatusCodes.Status413PayloadTooLarge, message, "invalid_request_error"),
+        VoiceFailureKind.SpendCapExceeded => OpenAiInputFormat.Error(StatusCodes.Status429TooManyRequests, message, "insufficient_quota", "spend_cap_exceeded"),
         VoiceFailureKind.ProviderUnavailable => OpenAiInputFormat.Error(StatusCodes.Status503ServiceUnavailable, message, "server_error"),
         _ => OpenAiInputFormat.Error(StatusCodes.Status502BadGateway, message, "server_error"),
     };

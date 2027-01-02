@@ -1004,6 +1004,7 @@ public static class PersonalDataExport
                             personalArtifacts,
                             offRecordTurnIds,
                             offRecordMessageIds,
+                            thread.SupersededTurns,
                             ct);
                         foreach (var art in filteredArtifacts)
                         {

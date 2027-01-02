@@ -27,6 +27,20 @@ public static class TurnIds
     public static TurnId ForEscalation(Guid sourceTurnId) =>
         Derive($"meshstead:escalate:{sourceTurnId:N}");
 
+    /// <summary>
+    /// Derived deterministically from the latest turn id for (trigger, agent) so sequential regenerations (T1 -> T2 -> T3)
+    /// each derive a fresh turn id once T_n is queued inline.
+    /// </summary>
+    public static TurnId ForRegenerate(Guid latestTurnId) =>
+        Derive($"meshstead:regenerate:{latestTurnId:N}");
+
+    /// <summary>
+    /// Derived deterministically from the edited trigger message id, 1-based unused ordinal, and agent slug
+    /// so in-place Edit &amp; resend never collides with the initial <see cref="ForTrigger"/> turn id.
+    /// </summary>
+    public static TurnId ForEditResend(Guid triggerMessageId, string agent, int resendOrdinal) =>
+        Derive($"meshstead:edit-resend:{triggerMessageId:N}:{resendOrdinal}:{agent}");
+
     private static TurnId Derive(string seed)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));

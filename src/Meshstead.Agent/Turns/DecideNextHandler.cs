@@ -114,7 +114,8 @@ public static class DecideNextHandler
         TurnDrainCoordinator? drain = null,
         INodeBridge? nodeBridge = null,
         IDecisionClassifier? decisionClassifier = null,
-        IAdvisorService? advisorService = null)
+        IAdvisorService? advisorService = null,
+        ISpendCapEnforcer? spendCaps = null)
     {
         IDisposable? drainLease = null;
         if (drain is not null && !drain.TryEnterStep(out drainLease))
@@ -128,7 +129,7 @@ public static class DecideNextHandler
             await ExecuteAsync(cmd, store, snapshots, reader, providers, catalog, notifier, writer, settings, compaction, windows, secrets,
                 bundled, embedder, queryEmbeddings, clock, envelope, logger, ct, accounts, shape, skips, plugins, workspaceInstructions,
                 artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts, nodeBridge,
-                decisionClassifier, advisorService);
+                decisionClassifier, advisorService, spendCaps);
             return [];
         }
     }
@@ -167,7 +168,8 @@ public static class DecideNextHandler
         IToolOutputArchiver? artifacts = null,
         INodeBridge? nodeBridge = null,
         IDecisionClassifier? decisionClassifier = null,
-        IAdvisorService? advisorService = null)
+        IAdvisorService? advisorService = null,
+        ISpendCapEnforcer? spendCaps = null)
     {
         skips ??= new ProviderSkips(clock);
         cacheSettings ??= new PromptCacheSettings();
@@ -382,6 +384,7 @@ public static class DecideNextHandler
         // is recorded first (a lost write ends the step). A chain an edit made shorter than the record's entry starts from the top, with no
         // write. Everything from here on uses that entry: the window, the usage, the reasoning source, what is learned of the window, the prompt.
         var primary = agent;
+        var speakerPersonId = ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : (Guid?)null;
         var isEscalated = record.Escalated;
         var effectiveBase = isEscalated ? primary.AsEscalated() : primary;
         var attempt = cmd.Attempt;
@@ -449,6 +452,16 @@ public static class DecideNextHandler
                 }
             }
         }
+        if (initialSwitch is not null && initialSwitch.Escalated && !isEscalated && spendCaps is not null && primary.EscalationModel is { } initialEscModel)
+        {
+            var escVerdict = await spendCaps.CheckAsync(ctx.Org.Value, speakerPersonId, initialEscModel.Provider, initialEscModel.Model, ct);
+            if (escVerdict.Blocked)
+            {
+                logger.LogInformation("Step {Step} of turn {TurnId} suppressed automatic escalation to {Provider}/{Model} due to spend cap ({Scope}).",
+                    cmd.Step, cmd.TurnId, initialEscModel.Provider, initialEscModel.Model, escVerdict.Scope);
+                initialSwitch = null;
+            }
+        }
         if (initialSwitch is not null)
         {
             var nowStart = clock.GetUtcNow();
@@ -499,6 +512,38 @@ public static class DecideNextHandler
                 record.ProviderEntry = pick.Entry;
                 record.ProviderSwitchedAtStep = cmd.Step;
                 record.LatestSwitchReason = because;
+            }
+        }
+        if (spendCaps is not null)
+        {
+            var chain = effectiveBase.Chain.Select(c => (c.Provider, c.Model)).ToList();
+            var (allowedEntry, capVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                ctx.Org.Value, speakerPersonId, chain, startIndex: activeEntry, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+            if (allowedEntry is null && capVerdict.Blocked)
+            {
+                logger.LogInformation("Turn {TurnId} step {Step} blocked by spend cap ({Scope}).", ctx.Turn, cmd.Step, capVerdict.Scope);
+                failureMessage = capVerdict.UserMessage;
+                await FailAsync(capVerdict.FailureReason!);
+                return;
+            }
+            if (allowedEntry is { } freeIdx && freeIdx != activeEntry)
+            {
+                var from = effectiveBase.Chain[activeEntry];
+                var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && ProviderMoves.MatchesHeld(r, held, isEscalated),
+                    Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, freeIdx, from.Provider, from.Model, FallbackReason.SpendCap, clock.GetUtcNow(), Escalated: isEscalated)), ct);
+                if (!recorded)
+                {
+                    logger.LogInformation("Step {Step} of turn {TurnId} was closed or moved before it could switch to free backup {Entry}; ignoring it.",
+                        cmd.Step, cmd.TurnId, freeIdx);
+                    return;
+                }
+                held = freeIdx;
+                activeEntry = freeIdx;
+                attempt = 0;
+                firstMove ??= (from, FallbackReason.SpendCap);
+                record.ProviderEntry = freeIdx;
+                record.ProviderSwitchedAtStep = cmd.Step;
+                record.LatestSwitchReason = FallbackReason.SpendCap;
             }
         }
         agent = effectiveBase.On(activeEntry);
@@ -644,7 +689,18 @@ public static class DecideNextHandler
                 var doom = DoomLoopDetector.Detect(stepsForCurrentProvider, settings.DoomLoopNudgeThreshold, settings.DoomLoopBreakThreshold);
                 if (doom.Action == DoomLoopAction.CircuitBreak)
                 {
-                    if (ModelRoutingEvaluator.EvaluateDoomLoop(primary, activeEntry, doom, skips, alreadyEscalated: isEscalated) is { } doomEscalation)
+                    var doomEscalation = ModelRoutingEvaluator.EvaluateDoomLoop(primary, activeEntry, doom, skips, alreadyEscalated: isEscalated);
+                    if (doomEscalation is not null && doomEscalation.Escalated && !isEscalated && spendCaps is not null && primary.EscalationModel is { } preEscModel)
+                    {
+                        var preEscVerdict = await spendCaps.CheckAsync(ctx.Org.Value, speakerPersonId, preEscModel.Provider, preEscModel.Model, timeout.Token);
+                        if (preEscVerdict.Blocked)
+                        {
+                            logger.LogInformation("Turn {TurnId} step {Step} suppressed doom-loop escalation due to spend cap ({Scope}).",
+                                ctx.Turn, cmd.Step, preEscVerdict.Scope);
+                            doomEscalation = null;
+                        }
+                    }
+                    if (doomEscalation is not null)
                     {
                         preCallEscalation = doomEscalation;
                     }
@@ -666,7 +722,7 @@ public static class DecideNextHandler
                         {
                             var advRequest = AdvisorInterjectionHelper.BuildDoomLoopRequest(
                                 ctx.Org.Value, ctx.Thread.Value, ctx.Turn.Value, primary.Id,
-                                doom, stepsForCurrentProvider, currentTurnSteps);
+                                doom, stepsForCurrentProvider, currentTurnSteps, personId: speakerPersonId);
                             var advResult = await advisorService!.AdviseAsync(advRequest, timeout.Token);
                             if (advResult.Succeeded && !string.IsNullOrWhiteSpace(advResult.Guidance))
                             {
@@ -1210,10 +1266,22 @@ public static class DecideNextHandler
                 }
                 if (ModelRoutingEvaluator.EvaluateContextOverflow(primary, activeEntry, cmd.Compacted, skips, alreadyEscalated: isEscalated) is { } overflowEscalation)
                 {
-                    logger.LogInformation("Step {Step} of turn {TurnId} overflowed {Provider} {Model} after compaction; escalating to chain entry {Entry}.",
-                        cmd.Step, ctx.Turn, agent.Provider, agent.Model, overflowEscalation.TargetEntry);
-                    await MoveToAsync(overflowEscalation.TargetEntry, overflowEscalation.Reason, compacted: false, escalated: overflowEscalation.Escalated);
-                    return;
+                    var overflowAllowed = true;
+                    if (overflowEscalation.Escalated && !isEscalated && spendCaps is not null && primary.EscalationModel is { } ovEscModel)
+                    {
+                        var ovVerdict = await spendCaps.CheckAsync(ctx.Org.Value, speakerPersonId, ovEscModel.Provider, ovEscModel.Model, ct);
+                        overflowAllowed = ovVerdict.Allowed;
+                        if (!overflowAllowed)
+                            logger.LogInformation("Turn {TurnId} step {Step} suppressed context-overflow escalation due to spend cap ({Scope}).",
+                                ctx.Turn, cmd.Step, ovVerdict.Scope);
+                    }
+                    if (overflowAllowed)
+                    {
+                        logger.LogInformation("Step {Step} of turn {TurnId} overflowed {Provider} {Model} after compaction; escalating to chain entry {Entry}.",
+                            cmd.Step, ctx.Turn, agent.Provider, agent.Model, overflowEscalation.TargetEntry);
+                        await MoveToAsync(overflowEscalation.TargetEntry, overflowEscalation.Reason, compacted: false, escalated: overflowEscalation.Escalated);
+                        return;
+                    }
                 }
                 logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
                 failureMessage = TurnNotices.ContextFullMessage(agent.DisplayName);
@@ -1362,7 +1430,7 @@ public static class DecideNextHandler
                 {
                     var advRequest = AdvisorInterjectionHelper.BuildVerificationRequest(
                         ctx.Org.Value, ctx.Thread.Value, ctx.Turn.Value, primary.Id,
-                        verifyVerdict.UnverifiedPaths, verifyFailure, declaredVerifyCommands, currentTurnSteps);
+                        verifyVerdict.UnverifiedPaths, verifyFailure, declaredVerifyCommands, currentTurnSteps, personId: speakerPersonId);
                     var advResult = await advisorService!.AdviseAsync(advRequest, ct);
                     if (advResult.Succeeded && !string.IsNullOrWhiteSpace(advResult.Guidance))
                         siteBAdvisorGuidance = advResult.Guidance;
@@ -1377,6 +1445,17 @@ public static class DecideNextHandler
                         ctx.Turn, cmd.Step, e.GetType().Name);
                 }
             }
+        }
+        var verifyEscalationAllowed = true;
+        if (!atLimit && !optional && posted is not null && spendCaps is not null && !isEscalated
+            && primary.EscalationModel is { } vEscModel
+            && ModelRoutingEvaluator.EvaluateVerificationFailure(primary, activeEntry, record, cmd.Step, settings, now, currentTurnSteps, offered, skips) is not null)
+        {
+            var vEscVerdict = await spendCaps.CheckAsync(ctx.Org.Value, speakerPersonId, vEscModel.Provider, vEscModel.Model, ct);
+            verifyEscalationAllowed = vEscVerdict.Allowed;
+            if (!verifyEscalationAllowed)
+                logger.LogInformation("Turn {TurnId} step {Step} suppressed verification escalation due to spend cap ({Scope}).",
+                    ctx.Turn, cmd.Step, vEscVerdict.Scope);
         }
         bool saved;
         try
@@ -1429,6 +1508,7 @@ public static class DecideNextHandler
                     return;
                 }
                 if (!atLimit && !optional && stop is null && posted is not null
+                    && verifyEscalationAllowed
                     && ProviderMoves.MatchesHeld(w.Record, held, isEscalated)
                     && ModelRoutingEvaluator.EvaluateVerificationFailure(primary, activeEntry, w.Record!, cmd.Step, settings, now, currentTurnSteps, offered, skips) is { } verifyEscalation)
                 {
@@ -1545,8 +1625,26 @@ public static class DecideNextHandler
 
         // Moves the step to the chain's next entry (ProviderMoves): under the step's guard and the entry the record holds, so a turn closed first,
         // or a move another delivery made first, writes nothing. Then the chat drops whatever the failed call streamed, as after a retry.
-        Task MoveAsync(FallbackReason why) =>
-            MoveToAsync(ProviderChain.PickNextAvailable(effectiveBase, activeEntry, skips) ?? activeEntry + 1, why, cmd.Compacted);
+        async Task MoveAsync(FallbackReason why)
+        {
+            var targetEntry = ProviderChain.PickNextAvailable(effectiveBase, activeEntry, skips) ?? activeEntry + 1;
+            if (spendCaps is not null)
+            {
+                var chain = effectiveBase.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                var (allowedNext, capNextVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                    ctx.Org.Value, speakerPersonId, chain, startIndex: activeEntry + 1, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+                if (allowedNext is null && capNextVerdict.Blocked)
+                {
+                    logger.LogInformation("Turn {TurnId} step {Step} failover blocked by spend cap ({Scope}).", ctx.Turn, cmd.Step, capNextVerdict.Scope);
+                    failureMessage = capNextVerdict.UserMessage;
+                    await FailAsync(capNextVerdict.FailureReason!);
+                    return;
+                }
+                if (allowedNext is { } nextIdx)
+                    targetEntry = nextIdx;
+            }
+            await MoveToAsync(targetEntry, why, cmd.Compacted);
+        }
 
         async Task MoveToAsync(int targetEntry, FallbackReason why, bool compacted, bool escalated = false)
         {
@@ -1585,12 +1683,13 @@ public static class DecideNextHandler
             string? stopped = null;
             try
             {
-                failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
+                failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
                 {
                     stopped = w.Stream.Aggregate!.StopReason(w.Record!);
                     if (decided is not null) w.Stream.AppendOne(decided);
                     w.Stream.AppendOne(stopped is not null ? new TurnPassed(cmd.TurnId, stopped) : new TurnFailed(cmd.TurnId, reason));
-                    return ValueTask.CompletedTask;
+                    if (stopped is null && SpendCapMessages.IsSpendCapReason(reason) && spendCaps is not null && spendCaps.ShouldPublishSpendAlert(ctx.Org.Value))
+                        await w.Outbox.PublishAsync(new CheckOrgSpendAlert(ctx.Org.Value));
                 }, CancellationToken.None);
             }
             catch (Exception e)

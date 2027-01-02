@@ -71,16 +71,16 @@ run_backend() {
     no_restore_args+=(--no-restore)
   fi
 
-  echo "==> [backend 1/5] Build Meshstead.slnx (Release)"
+  echo "==> [backend 1/7] Build Meshstead.slnx (Release)"
   "$dotnet_bin" build Meshstead.slnx --configuration Release ${no_restore_args[@]+"${no_restore_args[@]}"}
 
-  echo "==> [backend 2/5] Run full Meshstead.Core.Tests (Release, --no-build)"
+  echo "==> [backend 2/7] Run full Meshstead.Core.Tests (Release, --no-build)"
   "$dotnet_bin" test --project tests/Meshstead.Core.Tests/Meshstead.Core.Tests.csproj --configuration Release --no-build
 
-  echo "==> [backend 3/5] Run full Meshstead.Sandbox.Tests (Release, --no-build)"
+  echo "==> [backend 3/7] Run full Meshstead.Sandbox.Tests (Release, --no-build)"
   "$dotnet_bin" test --project tests/Meshstead.Sandbox.Tests/Meshstead.Sandbox.Tests.csproj --configuration Release --no-build
 
-  echo "==> [backend 4/5] Run DB-less architecture, idiom & message-name tests (Release, --no-build)"
+  echo "==> [backend 4/7] Run DB-less architecture, idiom & message-name tests (Release, --no-build)"
   "$dotnet_bin" test --project tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Release --no-build -- \
     --filter-class "*IdiomGuardTests" \
     --filter-class "*ReadPathTests" \
@@ -91,8 +91,19 @@ run_backend() {
     --filter-class "*MessageNameTests" \
     --filter-class "*OriginValidationMiddlewareTests"
 
-  echo "==> [backend 5/5] Verify Wolverine codegen"
+  echo "==> [backend 5/7] Verify Wolverine codegen"
   "$dotnet_bin" run --project src/Meshstead.Web ${no_restore_args[@]+"${no_restore_args[@]}"} -- codegen test
+
+  echo "==> [backend 6/7] Run QuickstartComposeTests (Release, --no-build)"
+  "$dotnet_bin" test --project tests/Meshstead.Sandbox.MicroVm.Tests/Meshstead.Sandbox.MicroVm.Tests.csproj --configuration Release --no-build -- --filter-class "*QuickstartComposeTests"
+
+  echo "==> [backend 7/7] Run deploy shell tests"
+  bash tests/deploy/backup_retention_test.sh
+  bash tests/deploy/quickstart_backup_test.sh
+  bash tests/deploy/keys_test.sh
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck -x deploy/backup.sh deploy/env-file.sh tests/deploy/quickstart_backup_test.sh
+  fi
 }
 
 run_frontend() {

@@ -28,6 +28,8 @@ public enum FallbackReason
     ClassifiedComplex,
     /// <summary>A person explicitly retried the turn with the agent's escalation model.</summary>
     ManualEscalation = 10,
+    /// <summary>A hard spend cap paused paid models, so the turn switched to a free ($0) backup model.</summary>
+    SpendCap = 11,
 }
 
 public static class FallbackReasons

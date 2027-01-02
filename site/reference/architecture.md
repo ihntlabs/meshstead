@@ -55,4 +55,4 @@ When `Meshstead:Quickstart=true` (`deploy/compose.quickstart.yaml`):
 
 - `Meshstead:PublicUrl` defaults to `http://localhost:8080` and live previews serve on `http://*.preview.localhost:8080`. Explicit non-localhost URLs still enforce HTTPS.
 - If no external `/run/meshstead-keys` mount or `Meshstead:Secrets:KeyDir` is configured, `core` generates and persists a `0400` 32-byte key at `/data/secrets/kek` inside `core-data`.
-- Standard Docker volumes (`core-data`, `pg-data`, `sandbox-data`) and `internal: true` networks (`db`, `sandbox`) isolate Postgres and the sandbox from external ingress.
+- Standard Docker volumes (`core-data`, `pg-data`, `sandbox-data`, `quickstart-secrets`) and `internal: true` networks (`db`, `sandbox`) isolate Postgres and the sandbox from external ingress.

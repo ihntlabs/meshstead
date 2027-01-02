@@ -56,7 +56,7 @@ public static class ListThreadPreviewsEndpoint
         session.MemberOfThreadAsync(threadId, caller, ct);
 
     [WolverineGet("/api/threads/{threadId}/previews")]
-    public static async Task<IReadOnlyList<TurnPartView>> Get(Guid threadId, [NotBody] Person caller,
+    public static async Task<IReadOnlyList<TurnPartView>> Get(Guid threadId, [NotBody] ConversationThread thread, [NotBody] Person caller,
         IQuerySession session, IOrgSnapshotSource snapshots, CancellationToken ct)
     {
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
@@ -70,6 +70,7 @@ public static class ListThreadPreviewsEndpoint
         foreach (var e in events)
         {
             if (e.Data is TurnPartAdded { Kind: TurnPartKinds.Preview, KindVersion: TurnPartKinds.PreviewVersion } part
+                && !thread.RetiredTurns.Contains(part.TurnId)
                 && PreviewPartData.TryParse(part.DataJson) is not null
                 && VisibilityPolicy.CanSee(person, RecordVisibility.From(part.Scope), org))
             {

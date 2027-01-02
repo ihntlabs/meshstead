@@ -875,6 +875,7 @@ export type CostGovernance = {
   overrides: ModelPriceOverride[]
   updatedAt: string | null
   updatedBy: string | null
+  enforceHardCaps: boolean
 }
 
 export type PutCostGovernanceInput = {
@@ -883,6 +884,7 @@ export type PutCostGovernanceInput = {
   monthlyPerPersonCapUsd: number | null
   alertThresholdPercent: number
   overrides: ModelPriceOverride[]
+  enforceHardCaps: boolean
 }
 
 export const getAdminCostSummary = (days = 30) => api<AdminCostSummary>(`/api/admin/cost-summary?days=${days}`)

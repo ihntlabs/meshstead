@@ -81,7 +81,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/me/push': { status: 200, body: { vapidPublicKey: 'k', devices: [] } },
       'GET /api/me/email-digest': { status: 200, body: { enabled: false, emailSet: false, systemEmailConfigured: false } },
     })
-    expect(acct.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Profile', 'Sign-in', 'Notifications'])
+    expect(acct.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Profile', 'Sign-in', 'Notifications', 'Usage'])
     expect(acct.wrapper.text()).toContain('Devices receiving notifications')
 
     const connected = await mountScreen(IntegrationsCredentialsPage, '/settings/integrations?tab=mail-cal', 'Admin', {
@@ -180,7 +180,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/admin/provider-settings': { status: 200, body: [] },
       'GET /api/admin/usage': { status: 200, body: [] },
       'GET /api/admin/cost-summary': { status: 200, body: { days: 30, todayUsd: 0, monthToDateUsd: 0, windowUsd: 0, byModel: [], byPerson: [], byDay: [], activeAlerts: [] } },
-      'GET /api/admin/cost-governance': { status: 200, body: { dailyOrgCapUsd: null, monthlyOrgCapUsd: null, monthlyPerPersonCapUsd: null, alertThresholdPercent: 80, overrides: [], updatedAt: null, updatedBy: null } },
+      'GET /api/admin/cost-governance': { status: 200, body: { dailyOrgCapUsd: null, monthlyOrgCapUsd: null, monthlyPerPersonCapUsd: null, alertThresholdPercent: 80, overrides: [], updatedAt: null, updatedBy: null, enforceHardCaps: false } },
       'GET /api/jobs': { status: 200, body: { jobsPaused: false, dailyTokens: 100000, jobs: [] } },
       'GET /api/admin/jobs': { status: 200, body: [] },
     })

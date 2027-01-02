@@ -30,6 +30,9 @@ docker compose -f deploy/compose.quickstart.yaml logs core | grep "set up Meshst
 
 Open the printed `http://localhost:8080/setup#token=...` link in your browser, create your organization and admin account, pick a local (Ollama / LM Studio) or cloud model in Quick Start (or later under **Admin → Agents & Models**), and start chatting.
 
+Back up your quickstart stack at any time with `./deploy/backup.sh --quickstart` (writes database, keys and secrets, files and app databases, and workspace archives to `backups/`).
+See [docs/hardened-deployment.md](docs/hardened-deployment.md#quickstart-backups--restore) for scheduled runs, off-box copies, and non-destructive restore commands.
+
 > [!NOTE]
 > The quickstart stack uses container workspaces and local defaults intended for personal or trusted-LAN use. For internet-facing servers, see [Production Deployment](#production-deployment).
 

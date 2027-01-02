@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Marten;
 using Meshstead.Advisors;
 using Meshstead.Agents;
+using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
@@ -29,7 +30,8 @@ public sealed class AdvisorService(
     IEnumerable<IKnownSecrets> secrets,
     ProviderSkips skips,
     TimeProvider clock,
-    ILogger<AdvisorService> logger) : IAdvisorService
+    ILogger<AdvisorService> logger,
+    ISpendCapEnforcer? spendCaps = null) : IAdvisorService
 {
     public const string SystemPrompt =
         "You are a read-only senior technical advisor consulted mid-task by another agent. " +
@@ -54,6 +56,14 @@ public sealed class AdvisorService(
 
         if (agent is null || agent.OrgId != request.OrgId || agent.EscalationModel is not { } esc)
             return AdvisorResult.NotConfigured("No escalation/advisor model is configured for this agent.");
+
+        var personId = request.PersonId is { } pid && pid != Guid.Empty ? pid : (Guid?)null;
+        if (spendCaps is not null)
+        {
+            var capVerdict = await spendCaps.CheckAsync(request.OrgId, personId, esc.Provider, esc.Model, ct);
+            if (capVerdict.Blocked)
+                return AdvisorResult.Failed(capVerdict.UserMessage!, esc.Provider, esc.Model);
+        }
 
         if (skips.Skipped(esc.Provider, esc.Model) is { } skipReason)
             return AdvisorResult.Failed(
@@ -151,7 +161,7 @@ public sealed class AdvisorService(
 
         var latencyMs = sw.ElapsedMilliseconds;
         // Wall 2: best-effort spend accounting — never fail the call if recording throws.
-        await TryRecordUsageAsync(request, esc, response.Usage, clock.GetUtcNow());
+        await TryRecordUsageAsync(request, personId, esc, response.Usage, clock.GetUtcNow());
 
         var rawGuidance = response.Text;
         if (string.IsNullOrWhiteSpace(rawGuidance))
@@ -176,7 +186,7 @@ public sealed class AdvisorService(
         return InvisibleUnicode.Sanitize(cleaned);
     }
 
-    private async Task TryRecordUsageAsync(AdvisorRequest request, ProviderChoice esc, UsageDetails? usage, DateTimeOffset at)
+    private async Task TryRecordUsageAsync(AdvisorRequest request, Guid? personId, ProviderChoice esc, UsageDetails? usage, DateTimeOffset at)
     {
         try
         {
@@ -187,6 +197,7 @@ public sealed class AdvisorService(
                 Id = Guid.NewGuid(),
                 OrgId = request.OrgId,
                 ThreadId = request.ThreadId,
+                PersonId = personId,
                 Agent = request.AgentId,
                 Purpose = $"advisor:{purposeSuffix}",
                 Provider = esc.Provider,

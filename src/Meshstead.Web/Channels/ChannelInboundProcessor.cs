@@ -130,7 +130,7 @@ public sealed class ChannelInboundProcessor(
 
         // 3.5. Optional voice note transcription (Telegram voice/audio & Discord/Slack audio attachments)
         // and inbound media attachments (photos, PDFs, allow-listed text/docs).
-        var (resolvedText, audioHandledError) = await ResolveInboundTextAsync(msg, channel, active.Secret, account.OrgId, ct);
+        var (resolvedText, audioHandledError) = await ResolveInboundTextAsync(msg, channel, active.Secret, account.OrgId, person.Id, ct);
         var mediaAttachments = msg.Attachments?
             .Where(a => !string.Equals(a.Kind, "audio", StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -1653,6 +1653,7 @@ public sealed class ChannelInboundProcessor(
         IMessagingChannel channel,
         string secret,
         Guid orgId,
+        Guid personId,
         CancellationToken ct)
     {
         var baseText = msg.Text?.Trim() ?? "";
@@ -1687,6 +1688,7 @@ public sealed class ChannelInboundProcessor(
                 var length = audioStream.CanSeek ? audioStream.Length : (long?)null;
                 var result = await voiceService.TranscribeAsync(
                     orgId,
+                    personId,
                     audioStream,
                     length,
                     att.FileName,
@@ -1698,9 +1700,20 @@ public sealed class ChannelInboundProcessor(
                     ct);
 
                 if (result.Succeeded && !string.IsNullOrWhiteSpace(result.Value!.Text))
+                {
                     transcripts.Add(result.Value.Text.Trim());
+                }
+                else if (result.FailureKind == VoiceFailureKind.SpendCapExceeded)
+                {
+                    logger.LogInformation("Inbound voice note transcription paused by spend cap for org {OrgId}: {Error}", orgId, result.ErrorMessage);
+                    if (transcripts.Count == 0)
+                        return (baseText, string.IsNullOrEmpty(baseText) ? result.ErrorMessage : null);
+                    break;
+                }
                 else if (!result.Succeeded)
+                {
                     logger.LogWarning("Inbound voice note transcription failed: {Error}", result.ErrorMessage);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

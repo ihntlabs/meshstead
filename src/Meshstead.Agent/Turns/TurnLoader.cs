@@ -212,9 +212,7 @@ public static class TurnLoader
         if (onTriggerRead is not null && roomAgents.Count > 0)
         {
             var roomAgentIds = roomAgents.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-            onTrigger = (await onTriggerRead)
-                .Where(r => roomAgentIds.Contains(r.Agent) && r.Id == TurnIds.ForTrigger(trigger.Id, r.Agent).Value)
-                .ToDictionary(r => r.Agent, r => r.Status);
+            onTrigger = PickLatestOnTrigger(await onTriggerRead, roomAgentIds);
         }
         var orgName = organization?.Name ?? "";
         return new LoadedTurn(record, ctx, trigger, agent, org, names, agentNames, timeZones)
@@ -233,6 +231,21 @@ public static class TurnLoader
             Speaker = speakerDoc,
         };
     }
+
+    internal static IReadOnlyDictionary<string, TurnStatus> PickLatestOnTrigger(
+        IEnumerable<TurnRecord> turns,
+        IReadOnlySet<string> roomAgentIds) =>
+        turns
+            .Where(r => roomAgentIds.Contains(r.Agent) && r.SupersededAt == null)
+            .GroupBy(r => r.Agent, StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(r => r.Status == TurnStatus.Queued ? 1 : 0)
+                      .ThenByDescending(r => r.StartedAt ?? r.LastActivityAt ?? DateTimeOffset.MinValue)
+                      .ThenByDescending(r => r.Id)
+                      .First()
+                      .Status,
+                StringComparer.Ordinal);
 
     /// <summary>
     /// A context good enough to announce that a turn ended, for a turn whose full context can no longer be

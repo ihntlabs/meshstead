@@ -95,28 +95,47 @@ Core loads `/run/meshstead-keys/kek` once at startup and refuses keys that are m
 
 ## Backups & Upgrades
 
-Back up the database, Data Protection key ring (`/data/keys`), and shared artifacts (`/data/artifacts`) before upgrading:
+Back up the database, Data Protection key ring (`/data/keys`), and shared artifacts (`/data/artifacts`, including published app bundles, uploaded app files, and per-app SQLite `app-dbs`) before upgrading. Stop `core` and `sandbox` (leaving `postgres` running) so SQLite `app-dbs` and active workspaces are quiet on disk:
 
 ```bash
+docker compose --project-directory deploy stop core sandbox
 ./deploy/backup.sh
 git pull
 sudo deploy/setup.sh
 docker compose --project-directory deploy up -d
 ```
 
-`deploy/backup.sh` creates `meshstead-<date>.dump`, `meshstead-keys-<date>.tar.gz`, and `meshstead-artifacts-<date>.tar.gz` (retained for `MESHSTEAD_BACKUP_DAYS`, default 14; optional off-box rsync via `MESHSTEAD_BACKUP_OFFBOX`). It intentionally never includes `/etc/meshstead/keys/kek`.
+`deploy/backup.sh` creates mode `0600` archives `meshstead-<date>.dump`, `meshstead-keys-<date>.tar.gz`, and `meshstead-artifacts-<date>.tar.gz` (retained for `MESHSTEAD_BACKUP_DAYS`, default `14`; optional off-box `rsync` via `MESHSTEAD_BACKUP_OFFBOX`). It intentionally never includes `/etc/meshstead/keys/kek`. Before adding a nightly cron entry, run `mkdir -p /path/to/meshstead/backups` so log redirection succeeds on night one.
 
-To restore while `core` is stopped:
+Online cron backups take an MVCC-consistent PostgreSQL snapshot, while live per-app SQLite `app-dbs` and active workspace files are best-effort. Note that `deploy/backup-workspaces.sh` covers only legacy per-workspace Podman volumes (`meshstead-ws-p-*` and `meshstead-ws-r-*`), not quickstart `sandbox-data` or hardened microVM disks.
+
+To restore a hardened stack (in-place rollback or fresh empty volumes), run from `deploy/` with the same environment overrides (`COMPOSE_PROJECT_NAME`, `MESHSTEAD_DB`, `MESHSTEAD_DB_USER`, `POSTGRES_PASSWORD`, `MESHSTEAD_PORT`) used when starting the stack. Replace `docker compose` with `podman compose` if running Podman without `docker`:
 
 ```bash
 cd deploy
-docker compose stop core
+docker compose up -d --wait postgres
+docker compose stop core sandbox
 sudo ./keys.sh restore
-docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean' < ../backups/meshstead-<date>.dump
-docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < ../backups/meshstead-keys-<date>.tar.gz
-docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < ../backups/meshstead-artifacts-<date>.tar.gz
-docker compose start core
+docker compose exec -T postgres sh -c \
+  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-transaction' < ../backups/meshstead-<date>.dump
+docker compose run --rm --no-deps -T --entrypoint sh core -c '
+  set -eu; rm -rf /data/.restore-keys /data/.old-keys; mkdir -m 0700 /data/.restore-keys
+  if ! tar -C /data/.restore-keys -xzf - || [ ! -d /data/.restore-keys/keys ]; then rm -rf /data/.restore-keys; exit 1; fi
+  [ ! -e /data/keys ] || mv /data/keys /data/.old-keys
+  mv /data/.restore-keys/keys /data/keys
+  rm -rf /data/.old-keys /data/.restore-keys /data/setup-token
+' < ../backups/meshstead-keys-<date>.tar.gz
+docker compose run --rm --no-deps -T --entrypoint sh core -c '
+  set -eu; rm -rf /data/.restore-artifacts /data/.old-artifacts; mkdir -m 0700 /data/.restore-artifacts
+  if ! tar -C /data/.restore-artifacts -xzf - || [ ! -d /data/.restore-artifacts/artifacts ]; then rm -rf /data/.restore-artifacts; exit 1; fi
+  [ ! -e /data/artifacts ] || mv /data/artifacts /data/.old-artifacts
+  mv /data/.restore-artifacts/artifacts /data/artifacts
+  rm -rf /data/.old-artifacts /data/.restore-artifacts /data/knowledge-git
+' < ../backups/meshstead-artifacts-<date>.tar.gz
+docker compose up -d
 ```
+
+Hardened restores keep `keys` scoped strictly to `/data/keys` and restore the host master key via `sudo ./keys.sh restore`. Each `.tar.gz` step extracts into a same-volume staging directory and verifies the expected root folder before moving the live directory aside and swapping the new tree into place, so a corrupt or mismatched archive leaves existing data intact.
 
 ### MicroVM Workspace Backups
 
@@ -136,6 +155,81 @@ as_sandbox zstd -d --sparse -o $disk/workspace.img.restore $vm/backups/<night>/<
   && as_sandbox mv $disk/workspace.img.restore $disk/workspace.img
 docker compose --project-directory deploy up -d sandbox
 ```
+
+### Quickstart Backups & Restore
+
+Run `deploy/backup.sh --quickstart` against `deploy/compose.quickstart.yaml`:
+
+```bash
+./deploy/backup.sh --quickstart
+```
+
+Bare `./deploy/backup.sh` also detects an initialized quickstart stack when `deploy/.env` is absent, and exits `2` if hardened state exists without `deploy/.env`, if both modes coexist, or if no stack is initialized.
+
+Quickstart mode writes four mode `0600` archives to `backups/` (kept `MESHSTEAD_BACKUP_DAYS` days, default `14`, optional `MESHSTEAD_BACKUP_OFFBOX` `rsync`):
+
+- `meshstead-<date>.dump`: PostgreSQL database dump (`pg_dump -Fc`).
+- `meshstead-keys-<date>.tar.gz`: `/data/keys` plus `/data/secrets` (when present; the auto-generated quickstart key-encryption key inside `core-data`, required to decrypt `SecretBlob` rows after restore).
+- `meshstead-artifacts-<date>.tar.gz`: `/data/artifacts` (chat files, offloaded tool outputs, published app bundles, uploaded app files, and per-app SQLite `app-dbs`).
+- `meshstead-workspaces-<date>.tar.gz`: persistent `p-` (personal), `r-` (shared room), and `m-` (org MCP stdio) workspaces from `/data/sandbox/workspaces/w`. Ephemeral `s-` scratch runs, top-level `.restoring.*` and `.old.*` swap directories, runtime egress sockets, and `workspaces/c` undo checkpoints are excluded.
+
+`/data/knowledge-git` (re-cloned on next sync), `/data/setup-token`, and `quickstart-secrets` (internal RPC tokens regenerated on startup) are excluded on purpose.
+
+Online cron runs are MVCC-consistent for PostgreSQL and best-effort for live SQLite `app-dbs` and active workspaces. For a consistent pre-upgrade or migration snapshot, stop `core` and `sandbox` (leaving `postgres` running) before running the script:
+
+```bash
+docker compose -f deploy/compose.quickstart.yaml stop core sandbox
+./deploy/backup.sh --quickstart
+docker compose -f deploy/compose.quickstart.yaml start core sandbox
+```
+
+For nightly cron, create `backups/` first so shell log redirection succeeds on night one:
+
+```bash
+mkdir -p /path/to/meshstead/backups
+```
+
+```text
+15 3 * * *  /path/to/meshstead/deploy/backup.sh --quickstart >> /path/to/meshstead/backups/backup.log 2>&1
+```
+
+To restore a quickstart stack (in-place rollback or fresh empty volumes), run from the repository root with the same environment overrides (`COMPOSE_PROJECT_NAME`, `MESHSTEAD_DB`, `MESHSTEAD_DB_USER`, `POSTGRES_PASSWORD`, `MESHSTEAD_PORT`) used when starting the stack. Replace `docker compose` with `podman compose` if running Podman without `docker`:
+
+```bash
+docker compose -f deploy/compose.quickstart.yaml up -d --wait postgres
+docker compose -f deploy/compose.quickstart.yaml stop core sandbox
+
+docker compose -f deploy/compose.quickstart.yaml exec -T postgres sh -c \
+  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-transaction' < backups/meshstead-<date>.dump
+
+docker compose -f deploy/compose.quickstart.yaml run --rm --no-deps -T --entrypoint sh core -c '
+  set -eu; rm -rf /data/.restore-keys /data/.old-keys /data/.old-secrets; mkdir -m 0700 /data/.restore-keys
+  if ! tar -C /data/.restore-keys -xzf - || [ ! -d /data/.restore-keys/keys ]; then rm -rf /data/.restore-keys; exit 1; fi
+  [ ! -e /data/keys ] || mv /data/keys /data/.old-keys; [ ! -e /data/secrets ] || mv /data/secrets /data/.old-secrets
+  mv /data/.restore-keys/keys /data/keys; [ ! -d /data/.restore-keys/secrets ] || mv /data/.restore-keys/secrets /data/secrets
+  rm -rf /data/.old-keys /data/.old-secrets /data/.restore-keys /data/setup-token
+' < backups/meshstead-keys-<date>.tar.gz
+
+docker compose -f deploy/compose.quickstart.yaml run --rm --no-deps -T --entrypoint sh core -c '
+  set -eu; rm -rf /data/.restore-artifacts /data/.old-artifacts; mkdir -m 0700 /data/.restore-artifacts
+  if ! tar -C /data/.restore-artifacts -xzf - || [ ! -d /data/.restore-artifacts/artifacts ]; then rm -rf /data/.restore-artifacts; exit 1; fi
+  [ ! -e /data/artifacts ] || mv /data/artifacts /data/.old-artifacts
+  mv /data/.restore-artifacts/artifacts /data/artifacts
+  rm -rf /data/.old-artifacts /data/.restore-artifacts /data/knowledge-git
+' < backups/meshstead-artifacts-<date>.tar.gz
+
+docker compose -f deploy/compose.quickstart.yaml run --rm --no-deps -T --entrypoint sh sandbox -c '
+  set -eu; mkdir -m 0700 -p /data/sandbox/workspaces; rm -rf /data/sandbox/.restore-ws /data/sandbox/workspaces/.old-w; mkdir -m 0700 /data/sandbox/.restore-ws
+  if ! tar -C /data/sandbox/.restore-ws -xzf - || [ ! -d /data/sandbox/.restore-ws/workspaces/w ]; then rm -rf /data/sandbox/.restore-ws; exit 1; fi
+  [ ! -e /data/sandbox/workspaces/w ] || mv /data/sandbox/workspaces/w /data/sandbox/workspaces/.old-w
+  mv /data/sandbox/.restore-ws/workspaces/w /data/sandbox/workspaces/w
+  rm -rf /data/sandbox/workspaces/.old-w /data/sandbox/workspaces/c /data/sandbox/.restore-ws
+' < backups/meshstead-workspaces-<date>.tar.gz
+
+docker compose -f deploy/compose.quickstart.yaml up -d
+```
+
+Each `.tar.gz` step extracts into a `0700` staging directory on the target volume and checks its expected root folder before moving live directories aside and swapping the new tree in, so corrupt or wrong archives leave existing data intact. Once extraction succeeds, disposable post-backup `/data/setup-token`, `/data/knowledge-git`, and `/data/sandbox/workspaces/c` undo checkpoints are removed to match the restored database snapshot.
 
 ---
 
@@ -158,7 +252,7 @@ Meshstead runs one organization per self-hosted instance. To erase an entire org
      ```
 3. **Purge S3 object storage and backup archives (if configured):**
    - If `Meshstead__Artifacts__S3__*` is configured, empty and delete the bucket or prefix, including object-versioning delete markers and noncurrent versions.
-   - Delete `deploy/backup.sh` archives (`meshstead-*.dump`, `meshstead-keys-*.tar.gz`, `meshstead-artifacts-*.tar.gz`) in `$MESHSTEAD_BACKUP_DIR` (default `<repo>/backups/`), any off-host `MESHSTEAD_BACKUP_OFFBOX` copies, and any `deploy/backup-workspaces.sh` volume archives under `$MESHSTEAD_WORKSPACE_BACKUP_DIR` (default `~meshstead-sandbox/backups/meshstead-ws-*`).
+   - Delete `deploy/backup.sh` archives (`meshstead-*.dump`, `meshstead-keys-*.tar.gz`, `meshstead-artifacts-*.tar.gz`, `meshstead-workspaces-*.tar.gz`) in `$MESHSTEAD_BACKUP_DIR` (default `<repo>/backups/`), any off-host `MESHSTEAD_BACKUP_OFFBOX` copies, and any legacy `deploy/backup-workspaces.sh` volume archives under `$MESHSTEAD_WORKSPACE_BACKUP_DIR` (default `~meshstead-sandbox/backups/meshstead-ws-*`).
 4. **Purge external memory banks (if configured):**
    - If Hindsight or an MCP memory server was connected, delete every `org:<orgId>:*` bank (or `<bankPrefix>:org:<orgId>:*` when `BankPrefix` was set) on the external memory server, or destroy its dedicated volume.
 5. **Unpair remote `meshstead-node` daemons and SSH workspace roots:**
