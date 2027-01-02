@@ -1,6 +1,11 @@
 namespace Meshstead.Voice;
 
-public sealed record VoiceProviderTarget(string BaseUrl, string? ApiKey, string Kind = VoiceProviderKinds.Provider)
+public sealed record VoiceProviderTarget(
+    string BaseUrl,
+    string? ApiKey,
+    string Kind = VoiceProviderKinds.Provider,
+    string? ProviderSlug = null,
+    string? ResolvedKind = null)
 {
     public override string ToString() => $"{nameof(VoiceProviderTarget)} {{ Kind = {Kind}, BaseUrl = {BaseUrl} }}";
 }

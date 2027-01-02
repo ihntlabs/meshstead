@@ -80,10 +80,11 @@ public sealed record CostGovernanceView(
     int AlertThresholdPercent,
     IReadOnlyList<ModelPriceOverrideView> Overrides,
     DateTimeOffset? UpdatedAt,
-    Guid? UpdatedBy)
+    Guid? UpdatedBy,
+    bool EnforceHardCaps = false)
 {
     public static CostGovernanceView Of(CostGovernanceConfig? config) => config is null
-        ? new(null, null, null, CostGovernanceConfig.DefaultAlertThresholdPercent, [], null, null)
+        ? new(null, null, null, CostGovernanceConfig.DefaultAlertThresholdPercent, [], null, null, false)
         : new(
             config.DailyOrgCapUsd,
             config.MonthlyOrgCapUsd,
@@ -91,7 +92,8 @@ public sealed record CostGovernanceView(
             config.AlertThresholdPercent,
             [.. config.Overrides.Select(ModelPriceOverrideView.Of)],
             config.UpdatedAt == default ? null : config.UpdatedAt,
-            config.UpdatedBy == Guid.Empty ? null : config.UpdatedBy);
+            config.UpdatedBy == Guid.Empty ? null : config.UpdatedBy,
+            config.EnforceHardCaps);
 }
 
 public sealed record PutCostGovernanceRequest(
@@ -99,7 +101,8 @@ public sealed record PutCostGovernanceRequest(
     decimal? MonthlyOrgCapUsd = null,
     decimal? MonthlyPerPersonCapUsd = null,
     int AlertThresholdPercent = CostGovernanceConfig.DefaultAlertThresholdPercent,
-    IReadOnlyList<ModelPriceOverrideView>? Overrides = null);
+    IReadOnlyList<ModelPriceOverrideView>? Overrides = null,
+    bool EnforceHardCaps = false);
 
 internal static class CostComputation
 {
@@ -132,7 +135,7 @@ internal static class CostComputation
             .ToList();
         var bgCallsTask = batch.Query<BackgroundProviderCallRecord>()
             .Where(c => c.OrgId == orgId && c.At >= since)
-            .Select(c => new CallEntry(c.At, null, c.Provider, c.Model, c.InputTokens ?? 0, c.OutputTokens ?? 0, c.CachedInputTokens ?? 0, 1))
+            .Select(c => new CallEntry(c.At, c.PersonId, c.Provider, c.Model, c.InputTokens ?? 0, c.OutputTokens ?? 0, c.CachedInputTokens ?? 0, 1))
             .ToList();
         var rollupsTask = batch.Query<ProviderCallDailyRollup>()
             .Where(r => r.OrgId == orgId && r.DayStartUtc >= since)
@@ -150,7 +153,8 @@ internal static class CostComputation
         DateTimeOffset nowUtc,
         CostGovernanceConfig? config,
         IReadOnlyDictionary<Guid, string> people,
-        IReadOnlyList<CallEntry> allCalls)
+        IReadOnlyList<CallEntry> allCalls,
+        IReadOnlyDictionary<string, ProviderPricingHint>? providerHints = null)
     {
         var todayStart = new DateTimeOffset(nowUtc.UtcDateTime.Date, TimeSpan.Zero);
         var monthStart = new DateTimeOffset(new DateTime(nowUtc.UtcDateTime.Year, nowUtc.UtcDateTime.Month, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -163,7 +167,9 @@ internal static class CostComputation
             var key = (provider, model);
             if (!rateCache.TryGetValue(key, out var found))
             {
-                found = ModelPricingCatalog.Resolve(provider, model, overrides);
+                ProviderPricingHint? hint = null;
+                providerHints?.TryGetValue(provider ?? "", out hint);
+                found = ModelPricingCatalog.Resolve(provider, model, overrides, hint?.Kind, hint?.BaseUrl);
                 rateCache[key] = found;
             }
             return found;
@@ -286,6 +292,7 @@ public static class GetAdminCostSummaryEndpoint
     public static async Task<AdminCostSummaryView> Get(
         IQuerySession session,
         [NotBody] Person caller,
+        IProviderPricingHints pricingHints,
         TimeProvider clock,
         CancellationToken ct,
         int days = 30)
@@ -297,8 +304,9 @@ public static class GetAdminCostSummaryEndpoint
         var windowStart = todayStart.AddDays(1 - days);
         var since = windowStart < monthStart ? windowStart : monthStart;
 
+        var providerHints = await pricingHints.GetProviderHintsAsync(ct);
         var (_, config, people, calls) = await CostComputation.LoadOrgUsageAsync(session, caller.OrgId, since, ct);
-        return CostComputation.BuildSummary(days, now, config, people, calls);
+        return CostComputation.BuildSummary(days, now, config, people, calls, providerHints);
     }
 }
 
@@ -343,6 +351,12 @@ public static class PutCostGovernanceEndpoint
         if (cmd.MonthlyPerPersonCapUsd is { } perPerson && (perPerson <= 0m || perPerson > CostGovernanceConfig.MaxCapUsd))
             return Refusals.BadRequest($"Monthly per-member cap must be between $0.01 and ${CostGovernanceConfig.MaxCapUsd:N0}.");
 
+        if (cmd.EnforceHardCaps
+            && cmd.DailyOrgCapUsd is not > 0m
+            && cmd.MonthlyOrgCapUsd is not > 0m
+            && cmd.MonthlyPerPersonCapUsd is not > 0m)
+            return Refusals.BadRequest("Set at least one daily or monthly USD cap before enabling hard cap enforcement.");
+
         if (cmd.AlertThresholdPercent is < CostGovernanceConfig.MinAlertThresholdPercent or > CostGovernanceConfig.MaxAlertThresholdPercent)
             return Refusals.BadRequest($"Alert threshold must be between {CostGovernanceConfig.MinAlertThresholdPercent}% and {CostGovernanceConfig.MaxAlertThresholdPercent}%.");
 
@@ -384,6 +398,7 @@ public static class PutCostGovernanceEndpoint
         config.MonthlyOrgCapUsd = cmd.MonthlyOrgCapUsd;
         config.MonthlyPerPersonCapUsd = cmd.MonthlyPerPersonCapUsd;
         config.AlertThresholdPercent = cmd.AlertThresholdPercent;
+        config.EnforceHardCaps = cmd.EnforceHardCaps;
         config.Overrides = (cmd.Overrides ?? [])
             .Select(o => new ModelPriceOverride(
                 o.Provider.Trim(),
@@ -408,6 +423,7 @@ public static class CheckOrgSpendAlertHandler
     public static async Task<OutgoingMessages> Handle(
         CheckOrgSpendAlert cmd,
         IQuerySession session,
+        IProviderPricingHints pricingHints,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -425,11 +441,12 @@ public static class CheckOrgSpendAlertHandler
 
         var now = clock.GetUtcNow();
         var monthStart = new DateTimeOffset(new DateTime(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, DateTimeKind.Utc));
+        var providerHints = await pricingHints.GetProviderHintsAsync(ct);
         var (org, config, people, calls) = await CostComputation.LoadOrgUsageAsync(session, cmd.OrgId, monthStart, ct);
         if (org is null || config is null || !config.HasAnyCap)
             return [];
 
-        var summary = CostComputation.BuildSummary(30, now, config, people, calls);
+        var summary = CostComputation.BuildSummary(30, now, config, people, calls, providerHints);
         if (summary.ActiveAlerts.Count == 0)
             return [];
 
@@ -441,9 +458,11 @@ public static class CheckOrgSpendAlertHandler
         foreach (var alert in summary.ActiveAlerts)
         {
             var periodKey = alert.Scope == "org_daily" ? dayKey : monthKey;
+            var isEnforcedExceeded = config.EnforceHardCaps && alert.Tier == "exceeded";
+            var tierKey = isEnforcedExceeded ? "exceeded:enforced" : alert.Tier;
             var alertKey = alert.PersonId is { } pid
-                ? $"spend-cap:{alert.Scope}:{alert.Tier}:{periodKey}:{pid:N}"
-                : $"spend-cap:{alert.Scope}:{alert.Tier}:{periodKey}";
+                ? $"spend-cap:{alert.Scope}:{tierKey}:{periodKey}:{pid:N}"
+                : $"spend-cap:{alert.Scope}:{tierKey}:{periodKey}";
 
             var scopeLabel = alert.Scope switch
             {
@@ -453,8 +472,14 @@ public static class CheckOrgSpendAlertHandler
                 _ => alert.Scope,
             };
             var statusLabel = alert.Tier == "exceeded" ? "exceeded" : $"reached {alert.PercentUsed:0.#}% of";
-            var subject = $"[{orgName}] Spend cap alert: {scopeLabel} budget {statusLabel}";
+            var subject = isEnforcedExceeded
+                ? $"[{orgName}] Hard spend cap reached: {scopeLabel} paid models paused"
+                : $"[{orgName}] Spend cap alert: {scopeLabel} budget {statusLabel}";
+            var enforcementLine = isEnforcedExceeded
+                ? "Hard cap enforcement is active: paid model calls for this scope are paused until the period resets (free local models remain available).\n\n"
+                : "";
             var body = $"Estimated LLM spend for {scopeLabel} has {statusLabel} its configured cap.\n\n"
+                + enforcementLine
                 + $"Current estimated spend: ${alert.CurrentUsd:0.00}\n"
                 + $"Configured cap: ${alert.CapUsd:0.00}\n"
                 + $"Usage: {alert.PercentUsed:0.#}%\n\n"

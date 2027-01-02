@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using JasperFx;
@@ -55,7 +56,8 @@ public static class RunSubagentStepHandler
         ProviderSkips? skips = null,
         IToolOutputArchiver? artifacts = null,
         CompactionSettings? compactionSettings = null,
-        ISubagentWorktreeManager? worktrees = null)
+        ISubagentWorktreeManager? worktrees = null,
+        ISpendCapEnforcer? spendCaps = null)
     {
         SubagentRun? run;
         IReadOnlyList<SubagentStepRecord> steps;
@@ -194,6 +196,25 @@ public static class RunSubagentStepHandler
             var pick = ProviderChain.Pick(baseAgent, run.ProviderEntry, effectiveSkips);
             var activeAgent = baseAgent.On(pick.Entry);
             var hasNextProvider = pick.Entry + 1 < baseAgent.Chain.Count;
+            var speakerPersonId = run.SpeakerId != Guid.Empty ? run.SpeakerId : (Guid?)null;
+
+            if (spendCaps is not null)
+            {
+                var chain = baseAgent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                var (allowedEntry, capVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                    run.OrgId, speakerPersonId, chain, startIndex: pick.Entry, isSkipped: (p, m) => effectiveSkips.Skipped(p, m) is not null, ct: ct);
+                if (allowedEntry is null && capVerdict.Blocked)
+                {
+                    await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, capVerdict.UserMessage, clock, ct);
+                    return;
+                }
+                if (allowedEntry is { } allowedIdx && allowedIdx != pick.Entry)
+                {
+                    pick = new ChainPick(allowedIdx, pick.Entry, FallbackReason.SpendCap);
+                    activeAgent = baseAgent.On(allowedIdx);
+                    hasNextProvider = allowedIdx + 1 < baseAgent.Chain.Count;
+                }
+            }
 
             var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
             IReadOnlyDictionary<string, HydratedToolOutput> hydratedOutputs =
@@ -221,7 +242,20 @@ public static class RunSubagentStepHandler
                 if (hasNextProvider)
                 {
                     var nextPick = ProviderChain.Pick(baseAgent, pick.Entry + 1, effectiveSkips);
-                    if (await MoveProviderAsync(store, scopes, cmd, nextPick.Entry, turnSettings, clock, ct))
+                    int? targetEntry = nextPick.Entry < baseAgent.Chain.Count ? nextPick.Entry : null;
+                    if (targetEntry is not null && spendCaps is not null)
+                    {
+                        var chain = baseAgent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                        var (allowedNext, capNextVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                            run.OrgId, speakerPersonId, chain, startIndex: pick.Entry + 1, isSkipped: (p, m) => effectiveSkips.Skipped(p, m) is not null, ct: ct);
+                        targetEntry = allowedNext is not null && allowedNext < baseAgent.Chain.Count ? allowedNext : null;
+                        if (targetEntry is null && capNextVerdict.Blocked)
+                        {
+                            await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, capNextVerdict.UserMessage, clock, ct);
+                            return;
+                        }
+                    }
+                    if (targetEntry is { } moveIdx && await MoveProviderAsync(store, scopes, cmd, moveIdx, turnSettings, clock, ct))
                         return;
                 }
                 await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, Truncate(e.Message, 500), clock, ct);
@@ -280,11 +314,24 @@ public static class RunSubagentStepHandler
                     if (hasNextProvider)
                     {
                         var nextPick = ProviderChain.Pick(baseAgent, pick.Entry + 1, effectiveSkips);
-                        if (nextPick.Entry < baseAgent.Chain.Count
-                            && await MoveProviderAsync(store, scopes, cmd, nextPick.Entry, turnSettings, clock, ct))
+                        int? targetEntry = nextPick.Entry < baseAgent.Chain.Count ? nextPick.Entry : null;
+                        if (targetEntry is not null && spendCaps is not null)
+                        {
+                            var chain = baseAgent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                            var (allowedNext, capNextVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                                run.OrgId, speakerPersonId, chain, startIndex: pick.Entry + 1, isSkipped: (p, m) => effectiveSkips.Skipped(p, m) is not null, ct: ct);
+                            targetEntry = allowedNext is not null && allowedNext < baseAgent.Chain.Count ? allowedNext : null;
+                            if (targetEntry is null && capNextVerdict.Blocked)
+                            {
+                                await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, capNextVerdict.UserMessage, clock, ct);
+                                return;
+                            }
+                        }
+                        if (targetEntry is { } moveIdx
+                            && await MoveProviderAsync(store, scopes, cmd, moveIdx, turnSettings, clock, ct))
                         {
                             logger.LogWarning(e, "Subagent run {RunId} step {Step} moving from {Provider} {Model} to chain entry {Entry}.",
-                                run.Id, cmd.Step, activeAgent.Provider, activeAgent.Model, nextPick.Entry);
+                                run.Id, cmd.Step, activeAgent.Provider, activeAgent.Model, moveIdx);
                             return;
                         }
                     }
@@ -514,6 +561,8 @@ public static class RunSubagentStepHandler
         run.LeaseExpiresAt = now + SubagentLease.Duration(turnSettings);
         run.NextRetryAt = null;
         run.RetryReason = null;
+        if (pendingStep.Usage is { } stepUsage)
+            session.Store(BuildSubagentCallRecord(run, cmd.Step, stepUsage, pendingStep.DecidedAt));
         session.Store(run);
         await session.SaveChangesAsync(ct);
         return true;
@@ -804,6 +853,8 @@ public static class RunSubagentStepHandler
             });
             run.Step = step;
             AddUsage(run, usage);
+            if (usage is not null)
+                session.Store(BuildSubagentCallRecord(run, step, usage, now));
         }
 
         AccumulateActiveElapsed(run, now);
@@ -1103,6 +1154,35 @@ public static class RunSubagentStepHandler
         run.InputTokens += usage?.InputTokens ?? 0;
         run.OutputTokens += usage?.OutputTokens ?? 0;
         run.CachedInputTokens += usage?.CachedInputTokens ?? 0;
+    }
+
+    private static BackgroundProviderCallRecord BuildSubagentCallRecord(
+        SubagentRun run,
+        int step,
+        TokenUsage usage,
+        DateTimeOffset responseTimestamp) => new()
+    {
+        Id = SubagentCallRecordId(run.Id, step),
+        OrgId = run.OrgId,
+        ThreadId = run.ParentThreadId,
+        PersonId = run.SpeakerId != Guid.Empty ? run.SpeakerId : null,
+        Agent = run.TargetAgentId,
+        Purpose = "subagent",
+        Provider = usage.Provider,
+        Model = usage.Model,
+        InputTokens = usage.InputTokens,
+        OutputTokens = usage.OutputTokens,
+        CachedInputTokens = usage.CachedInputTokens,
+        At = responseTimestamp,
+    };
+
+    public static Guid SubagentCallRecordId(Guid runId, int step)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:subagent-call:{runId:N}:{step}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant
+        return new Guid(bytes);
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

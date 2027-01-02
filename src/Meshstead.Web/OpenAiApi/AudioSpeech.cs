@@ -51,12 +51,15 @@ public static class AudioSpeechEndpoint
     [WolverinePost("/v1/audio/speech")]
     public static async Task<IResult> Post(
         OpenAiSpeechRequest req,
+        [NotBody] Person caller,
         [NotBody] VoiceResolution resolution,
         VoiceService voice,
         CancellationToken ct)
     {
         var result = await voice.SpeakAsync(
             resolution,
+            caller.OrgId,
+            caller.Id,
             req.Input!.Trim(),
             modelOverride: req.Model,
             voiceOverride: req.Voice,
@@ -73,6 +76,7 @@ public static class AudioSpeechEndpoint
     private static IResult ToOpenAiError(VoiceFailureKind failure, string message) => failure switch
     {
         VoiceFailureKind.NotEnabled => OpenAiInputFormat.Error(StatusCodes.Status400BadRequest, message, "invalid_request_error"),
+        VoiceFailureKind.SpendCapExceeded => OpenAiInputFormat.Error(StatusCodes.Status429TooManyRequests, message, "insufficient_quota", "spend_cap_exceeded"),
         VoiceFailureKind.ProviderUnavailable => OpenAiInputFormat.Error(StatusCodes.Status503ServiceUnavailable, message, "server_error"),
         _ => OpenAiInputFormat.Error(StatusCodes.Status502BadGateway, message, "server_error"),
     };

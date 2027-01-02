@@ -170,7 +170,7 @@ public static class PersonDataCatalog
         new(typeof(AgentAudit), PersonDataDisposition.KeepAuditOrUsage, false, "Actor (opaque Guid audit trail)"),
         new("DestinationAudit", PersonDataDisposition.KeepAuditOrUsage, false, "Actor (opaque Guid audit trail)"),
         new(typeof(ProviderCallRecord), PersonDataDisposition.KeepAuditOrUsage, false, "PersonId retained for org cost totals; resolves to Deleted user"),
-        new(typeof(BackgroundProviderCallRecord), PersonDataDisposition.KeepAuditOrUsage, false, "Org-level background usage totals"),
+        new(typeof(BackgroundProviderCallRecord), PersonDataDisposition.KeepAuditOrUsage, false, "PersonId (when attributed) retained for org cost totals; resolves to Deleted user"),
         new(typeof(ProviderCallDailyRollup), PersonDataDisposition.KeepAuditOrUsage, false, "PersonId retained in daily org cost rollups; resolves to Deleted user"),
         new(typeof(RoomDeletion), PersonDataDisposition.KeepAuditOrUsage, false, "RequestedBy (opaque Guid)"),
         new(typeof(ThreadDeletion), PersonDataDisposition.KeepAuditOrUsage, false, "RequestedBy (opaque Guid)"),

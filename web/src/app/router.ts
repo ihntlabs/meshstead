@@ -128,6 +128,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/settings/network', redirect: (to) => redirectWithQuery(to, '/settings/jobs', 'activity') },
       { path: '/settings/notifications', redirect: (to) => redirectWithQuery(to, '/settings/account', 'notifications') },
       { path: '/settings/profile', redirect: (to) => redirectWithQuery(to, '/settings/account', 'profile') },
+      { path: '/settings/usage', redirect: (to) => redirectWithQuery(to, '/settings/account', 'usage') },
       { path: '/settings/secrets', redirect: (to) => redirectWithQuery(to, '/settings/credentials', 'secrets') },
       { path: '/settings/sign-in', redirect: (to) => redirectWithQuery(to, '/settings/account', 'sign-in') },
       { path: '/settings/skills', redirect: (to) => redirectWithQuery(to, '/settings/memory', 'skills') },

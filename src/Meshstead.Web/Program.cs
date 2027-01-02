@@ -417,6 +417,9 @@ builder.Services.AddSingleton<Meshstead.Agents.IAgentProviderCatalog>(sp =>
         sp.GetRequiredService<ProviderDirectory>()));
 // Every provider key is a secret web_fetch won't send out in an address.
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ProviderDirectory>());
+builder.Services.AddSingleton<Meshstead.Orgs.IProviderPricingHints>(sp =>
+    new Meshstead.Providers.ProviderDirectoryPricingHints(sp.GetRequiredService<ProviderDirectory>()));
+builder.Services.AddSingleton<Meshstead.Orgs.ISpendCapEnforcer, Meshstead.Orgs.MartenSpendCapEnforcer>();
 // A linked ChatGPT account: its tokens are held secrets too, kept out of prompts and tool output like keys.
 builder.Services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAuth(new HttpClient(),
     sp.GetRequiredService<ILogger<Meshstead.Providers.ChatGpt.ChatGptAuth>>()));
@@ -467,7 +470,8 @@ builder.Services.AddSingleton(sp => new DynamicEmbedder(
     sp.GetRequiredService<IDocumentStore>(),
     sp.GetRequiredService<ProviderDirectory>(),
     sp.GetRequiredService<Meshstead.Memories.EmbeddingSettings>(),
-    clock: sp.GetRequiredService<TimeProvider>()));
+    clock: sp.GetRequiredService<TimeProvider>(),
+    spendCaps: sp.GetRequiredService<Meshstead.Orgs.ISpendCapEnforcer>()));
 builder.Services.AddSingleton<Meshstead.Memories.IEmbedder>(sp => sp.GetRequiredService<DynamicEmbedder>());
 builder.Services.AddSingleton<Meshstead.Memories.IEmbeddingCacheInvalidator>(sp => sp.GetRequiredService<DynamicEmbedder>());
 
@@ -623,8 +627,12 @@ builder.Services.AddMarten(sp =>
         // and the usage report's `c.At >= since` is generated against that same expression, so Postgres plans it on the index
         // (checked when it was added). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId).Index(c => c.PersonId);
-        opts.Schema.For<BackgroundProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId);
-        opts.Schema.For<ProviderCallDailyRollup>().UseOptimisticConcurrency(true).Index(r => r.OrgId).Index(r => r.DayStartUtc);
+        opts.Schema.For<BackgroundProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId).Index(c => c.PersonId);
+        opts.Schema.For<ProviderCallDailyRollup>()
+            .UseOptimisticConcurrency(true)
+            .Index(r => r.OrgId)
+            .Index(r => r.DayStartUtc)
+            .Index(r => new { r.OrgId, r.PersonId, r.DayStartUtc });
         opts.Schema.For<CostGovernanceConfig>().Identity(c => c.OrgId).UseOptimisticConcurrency(true);
         // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
         opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
