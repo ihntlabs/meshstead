@@ -118,6 +118,8 @@ public class AdminAnswerTests
             "The text of a starting soul shipped with the product (templates/souls/*.md next to the app, read once), not anything a person wrote."),
         new("AdminRoomView", "Name", ["GET /api/admin/rooms"],
             "A shared room's name, which an admin must read to manage the room's people. This route lists shared rooms only and never a private room; a route that lists other rooms is a new decision."),
+        new("AdminRoomView", "ChatRetentionDays", ["GET /api/admin/rooms"],
+            "Configured per-room chat retention window in days (0 = keep indefinitely) on a shared room; policy configuration metadata only, never a count of chats, messages, or turns."),
         new("ProviderView", "Name", ["GET /api/admin/provider-settings"],
             "The name an admin gave a model provider's connection (for example \"anthropic\"): configuration, not a person's content."),
         new("ChannelBridgeView", "DisplayName", ["GET /api/admin/channels/bridges", "POST /api/admin/channels/bridges", "PUT /api/admin/channels/bridges/{slug}", "POST /api/admin/channels/bridges/{slug}/rotate-secret"],

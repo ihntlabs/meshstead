@@ -56,7 +56,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
         GetMailCalConfigRequests, PostMailCalConfigRequestCancel, GetEgressApprovals, PostEgressApprovalDecide,
         GetBrowserSession, PostSaveBrowserSession, PostStartBrowserRecording, PostStopBrowserRecording,
-        GetRoomWorkspaceBinding, PutRoomWorkspaceBinding,
+        GetRoomWorkspaceBinding, PutRoomWorkspaceBinding, PutRoomRetention,
         PutRoomPin, DeleteRoomPin, PutRoomFolder, DeleteRoomFolder,
         PutThreadPin, DeleteThreadPin, PutChatFolder, DeleteChatFolder,
     }
@@ -98,6 +98,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.GetRoomWorkspaceBinding, Caller.Outsider, 404);
         rows.Add(Route.PutRoomWorkspaceBinding, Caller.Outsider, 404);
         rows.Add(Route.PutRoomWorkspaceBinding, Caller.Member, 403);
+        rows.Add(Route.PutRoomRetention, Caller.Outsider, 404);
+        rows.Add(Route.PutRoomRetention, Caller.Member, 403);
         rows.Add(Route.PutChatFolder, Caller.Outsider, 404);
         rows.Add(Route.DeleteChatFolder, Caller.Outsider, 404);
         return rows;
@@ -150,6 +152,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostStopBrowserRecording: s.Post.Json(new { agent = "" }).ToUrl($"/api/threads/{thread}/screen/recording/stop"); break;
             case Route.GetRoomWorkspaceBinding: s.Get.Url($"/api/rooms/{room}/workspace-binding"); break;
             case Route.PutRoomWorkspaceBinding: s.Put.Json(new { targetKind = "invalid_kind" }).ToUrl($"/api/rooms/{room}/workspace-binding"); break;
+            case Route.PutRoomRetention: s.Put.Json(new { }).ToUrl($"/api/rooms/{room}/retention"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteThread: s.Delete.Url($"/api/threads/{thread}"); break;

@@ -114,6 +114,9 @@ public sealed record MessageDeleted(
     Guid DeletedBy,
     DateTimeOffset DeletedAt) : IMessageEvent;
 
+/// <summary>Updates a thread's cached head message pointer after retention pruning deletes the previous head message.</summary>
+public sealed record ThreadRetentionHeadReset(Guid? LastMessageId, DateTimeOffset? LastMessageAt);
+
 /// <summary>
 /// Why an agent message or turn was superseded:
 /// <see cref="Regenerate"/> keeps the prior attempt inspectable in the UI's attempt switcher (&lt; 1 / 2 &gt;) while excluding it from LLM prompts and exports;

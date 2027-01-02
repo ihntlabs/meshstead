@@ -15,10 +15,11 @@ import { continueThread, deleteThread, hideThread, renameThread, setRecording, s
 import { useChat } from '../store'
 import type { NotificationLevel, Thread } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
+import RoomRetentionDialog from './RoomRetentionDialog.vue'
 import YoloConfirmDialog from './YoloConfirmDialog.vue'
 
 /** The actions on one chat in the list: anyone in the room can hide a chat from their own list; whoever may delete it deletes it for everyone. */
-const props = defineProps<{ thread: Thread }>()
+const props = defineProps<{ thread: Thread; wide?: boolean }>()
 /** This chat was hidden from the person's own list. */
 const emit = defineEmits<{ hidden: [threadId: string] }>()
 const chat = useChat()
@@ -27,7 +28,14 @@ const queryClient = useQueryClient()
 
 const confirming = ref(false)
 const confirmingYolo = ref(false)
+const retentionOpen = ref(false)
 const renaming = ref(false)
+const canEditRetention = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.archivedAt !== null || room.kind !== 'Private') return false
+  const me = session.me?.personId ?? null
+  return me !== null && room.people.includes(me)
+})
 const pinning = shallowRef(false)
 const titleInput = ref('')
 const clearWorkspace = ref(false)
@@ -214,6 +222,11 @@ const mute = useMutation({
           <DropdownMenuItem @select="mute.mutate({ level: 'Muted', durationMinutes: null })">Mute until unmuted</DropdownMenuItem>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
+      <DropdownMenuItem
+        v-if="props.wide === false && canEditRetention"
+        data-chat-retention-menu-item
+        @select="retentionOpen = true"
+      >Chat retention…</DropdownMenuItem>
       <template v-if="thread.canDelete">
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" @select="confirming = true">Delete thread</DropdownMenuItem>
@@ -258,4 +271,9 @@ const mute = useMutation({
       </form>
     </DialogContent>
   </Dialog>
+  <RoomRetentionDialog
+    v-if="chat.currentRoom && props.wide === false && canEditRetention"
+    v-model:open="retentionOpen"
+    :room="chat.currentRoom"
+  />
 </template>

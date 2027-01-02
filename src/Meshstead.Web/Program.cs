@@ -497,6 +497,16 @@ builder.Services.AddMarten(sp =>
         opts.Events.AppendMode = EventAppendMode.Rich;
         opts.Events.AddMaskingRuleForProtectedInformation<MessagePosted>(MessageRedaction.Mask);
         opts.Events.AddMaskingRuleForProtectedInformation<MessageEdited>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnStepDecided>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<ToolCallCompleted>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnPartAdded>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnSteered>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnChecklistUpdated>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<ApprovalRequested>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnFailed>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<TurnStepRetried>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<ThreadCompacted>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<ThreadContinuedFrom>(MessageRedaction.Mask);
         opts.DisableNpgsqlLogging = true;
 
         opts.Schema.For<Person>().Index(p => p.OrgId).Index(p => p.Email, idx => idx.Casing = Marten.Schema.ComputedIndex.Casings.Lower);
@@ -902,7 +912,8 @@ builder.Host.UseWolverine(opts =>
         typeof(Meshstead.Web.Lifecycle.ErasePerson),
         typeof(Meshstead.Web.Lifecycle.EraseIdentityUser)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory), typeof(Meshstead.Memories.ForgetExternalMemory)));
-    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RedactMessage)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RedactMessage), typeof(RedactThreadRetentionBatch)));
+    opts.Policies.Add(new StepTimeoutPolicy(120, typeof(SweepRoomRetention), typeof(SweepRoomChatRetention)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RevokeUpstreamOAuthGrant)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
@@ -951,7 +962,7 @@ builder.Host.UseWolverine(opts =>
     // Broadcasts carry their thread too (it partitions them), but are not thread messages: those would go to the turns queues.
     opts.Policies.ForMessagesOfType<IThreadBroadcast>().Audit(x => x.ThreadId);
     opts.Policies.ForMessagesOfType<RequestDelivery>().Audit(x => x.ThreadId);
-    opts.Policies.ForMessagesOfType<RedactMessage>().Audit(x => x.ThreadId);
+    opts.Policies.ForMessagesOfType<IChatRedactionMessage>().Audit(x => x.ThreadId);
     // A job's claim, run and end carry the job's id (job.id), so a run is found with the turn it started (which tags its own spans
     // with the job: JobSpans). An opaque id, as thread.id is.
     opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
@@ -1021,6 +1032,7 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(SweepExpiredRecords.ScheduleName, "40 3 * * *", occurrence => new SweepExpiredRecords(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(RollupProviderCalls.ScheduleName, "42 3 * * *", occurrence => new RollupProviderCalls(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileOrphanedWorkspaces.ScheduleName, "50 3 * * *", occurrence => new ReconcileOrphanedWorkspaces(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepRoomRetention.ScheduleName, SweepRoomRetention.CronSchedule, occurrence => new SweepRoomRetention(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOfflineEmailDigests.ScheduleName, "*/15 * * * *", occurrence => new SweepOfflineEmailDigests(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(CheckOrgSpendAlert.ScheduleName, "*/15 * * * *", _ => new CheckOrgSpendAlert(Guid.Empty)).SkipWhileRunning();
@@ -1106,11 +1118,14 @@ builder.Host.UseWolverine(opts =>
             topology.MessagesImplementing<IThreadBroadcast>();
             topology.ConfigureQueues(queue => queue.UseDurableInbox());
         });
+    opts.PublishMessage<SweepRoomRetention>().ToLocalQueue(SweepRoomRetention.Queue);
+    opts.PublishMessage<SweepRoomChatRetention>().ToLocalQueue(SweepRoomRetention.Queue);
+    opts.LocalQueue(SweepRoomRetention.Queue).UseDurableInbox().MaximumParallelMessages(2);
     opts.MessagePartitioning
-        .ByMessage<RedactMessage>(m => m.ThreadId.ToString())
+        .ByMessage<IChatRedactionMessage>(m => m.ThreadId.ToString())
         .PublishToPartitionedLocalMessaging(RedactMessage.Queue, RedactMessage.Queues, topology =>
         {
-            topology.Message<RedactMessage>();
+            topology.MessagesImplementing<IChatRedactionMessage>();
             topology.ConfigureQueues(queue => queue.UseDurableInbox());
         });
 

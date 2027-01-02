@@ -504,6 +504,21 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
             .Where(m => m.ThreadId == thread)
             .ToListAsync(ct);
 
+    /// <summary>Lists <see cref="LearnedMemory"/> rows in <paramref name="threadId"/> citing any message in <paramref name="messageIds"/> (for retention pruning).</summary>
+    public static async Task<IReadOnlyList<LearnedMemory>> ListCitingMessagesForThreadAsync(
+        IQuerySession session,
+        Guid threadId,
+        IReadOnlyCollection<Guid> messageIds,
+        CancellationToken ct)
+    {
+        if (messageIds.Count == 0) return [];
+        var ids = messageIds as IReadOnlySet<Guid> ?? messageIds.ToHashSet();
+        var all = await session.Query<LearnedMemory>()
+            .Where(m => m.ThreadId == threadId)
+            .ToListAsync(ct);
+        return [.. all.Where(m => m.Sources.Any(ids.Contains))];
+    }
+
     /// <summary>Lists all learned memories in <paramref name="home"/> for external deletion cascades before room erasure.</summary>
     public static Task<IReadOnlyList<LearnedMemory>> ListForHomeEraseAsync(IQuerySession session, Guid org, string home, CancellationToken ct) =>
         session.Query<LearnedMemory>()

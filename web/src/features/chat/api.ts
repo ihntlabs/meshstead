@@ -187,6 +187,8 @@ export const setRoomOpenToOrg = (roomId: string, openToOrg: boolean) =>
   api(`/api/rooms/${roomId}/open-to-org`, { method: 'PUT', body: { openToOrg } })
 export const setRoomAllowMemberYolo = (roomId: string, allowMemberYolo: boolean) =>
   api(`/api/rooms/${roomId}/allow-member-yolo`, { method: 'PUT', body: { allowMemberYolo } })
+export const setRoomRetention = (roomId: string, days: number) =>
+  api<void>(`/api/rooms/${encodeURIComponent(roomId)}/retention`, { method: 'PUT', body: { days } })
 export const setRoomAgents = (roomId: string, agents: string[]) =>
   api(`/api/rooms/${roomId}/agents`, { method: 'PUT', body: agents })
 export const transferRoom = (roomId: string, personId: string) =>

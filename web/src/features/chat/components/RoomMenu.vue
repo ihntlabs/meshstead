@@ -15,6 +15,7 @@ import RoomAgentsDialog from './RoomAgentsDialog.vue'
 import RoomFolderMoveDialog from './RoomFolderMoveDialog.vue'
 import RoomNotices from './RoomNotices.vue'
 import RoomPeopleDialog from './RoomPeopleDialog.vue'
+import RoomRetentionDialog from './RoomRetentionDialog.vue'
 import { useRoomMenuActions } from './useRoomMenuActions'
 
 /**
@@ -53,6 +54,8 @@ const {
   notificationLabel,
   mute,
 } = useRoomMenuActions(roomRef)
+const retentionOpen = shallowRef(false)
+const canEditRetention = computed(() => !archived.value && (props.room.kind === 'Shared' ? props.room.canManage : isMember.value))
 
 const pinning = shallowRef(false)
 const clearingFolder = shallowRef(false)
@@ -89,7 +92,7 @@ async function clearFolder() {
 <template>
   <DropdownMenu :modal="false">
     <DropdownMenuTrigger as-child>
-      <Button type="button" variant="ghost" size="icon-sm" :aria-label="`Actions for ${room.name}`">
+      <Button type="button" variant="ghost" size="icon-sm" class="pointer-coarse:min-h-11 pointer-coarse:min-w-11" :aria-label="`Actions for ${room.name}`">
         <Ellipsis />
       </Button>
     </DropdownMenuTrigger>
@@ -132,6 +135,7 @@ async function clearFolder() {
           >
             {{ room.allowMemberYolo === false ? 'Allow auto-approve in this room' : 'Disable auto-approve in this room' }}
           </DropdownMenuItem>
+          <DropdownMenuItem v-if="!archived" data-room-retention-menu-item @select="retentionOpen = true">Chat retention…</DropdownMenuItem>
           <DropdownMenuItem @select="asking = 'hand'">Transfer ownership…</DropdownMenuItem>
           <DropdownMenuItem @select="asking = 'reset'">Reset workspace</DropdownMenuItem>
           <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
@@ -140,6 +144,16 @@ async function clearFolder() {
         <DropdownMenuItem v-if="isMember && !room.openToOrg" :disabled="leave.isPending.value" @select="startLeaving">Leave</DropdownMenuItem>
         <DropdownMenuItem v-if="room.canManage" variant="destructive" @select="asking = 'delete'">Delete</DropdownMenuItem>
         <template v-if="isMember">
+          <DropdownMenuSeparator />
+          <RoomNotices :room-id="room.id" mode="all" />
+        </template>
+      </template>
+      <template v-else>
+        <template v-if="canEditRetention">
+          <DropdownMenuSeparator />
+          <DropdownMenuItem data-room-retention-menu-item @select="retentionOpen = true">Chat retention…</DropdownMenuItem>
+        </template>
+        <template v-if="isMember && room.kind === 'Direct'">
           <DropdownMenuSeparator />
           <RoomNotices :room-id="room.id" mode="all" />
         </template>
@@ -224,4 +238,5 @@ async function clearFolder() {
   />
 
   <RoomFolderMoveDialog v-if="movingFolder" v-model:open="movingFolder" :room="room" />
+  <RoomRetentionDialog v-model:open="retentionOpen" :room="room" />
 </template>
