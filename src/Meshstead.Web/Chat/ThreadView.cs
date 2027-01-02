@@ -32,4 +32,5 @@ public sealed record ThreadView(Guid Id, string Title, DateTimeOffset StartedAt,
     Guid? ContinuedToThreadId = null, string? ContinuedToTitle = null,
     int CompactionCount = 0,
     Guid? BranchedFromThreadId = null, string? BranchedFromTitle = null, Guid? BranchedFromMessageId = null,
-    IReadOnlyList<ThreadBranchView>? Branches = null);
+    IReadOnlyList<ThreadBranchView>? Branches = null,
+    DateTimeOffset? PinnedAt = null);

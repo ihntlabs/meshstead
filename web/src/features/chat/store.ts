@@ -101,6 +101,8 @@ export const useChat = defineStore('chat', () => {
   const hubStore = useChatHub()
   const {
     rooms,
+    folders,
+    sortedFolders,
     people,
     presence,
     agents,
@@ -1782,6 +1784,13 @@ export const useChat = defineStore('chat', () => {
     },
   )
   watch(
+    () => session.me?.chatFolders,
+    (next) => {
+      if (next !== undefined) dir.setFolders(next)
+    },
+    { immediate: true },
+  )
+  watch(
     () => session.me?.personId ?? null,
     (person) => {
       if (!person) return
@@ -1794,6 +1803,8 @@ export const useChat = defineStore('chat', () => {
   return {
     reset,
     rooms,
+    folders,
+    sortedFolders,
     people,
     presence,
     presenceOf: dir.presenceOf,
@@ -1861,6 +1872,14 @@ export const useChat = defineStore('chat', () => {
     isMuted: dir.isMuted,
     setThreadMuteState: dir.setThreadMuteState,
     setRoomMuteState: dir.setRoomMuteState,
+    setFolders: dir.setFolders,
+    loadFolders: dir.loadFolders,
+    createFolder: dir.createFolder,
+    renameFolder: dir.renameFolder,
+    deleteFolder: dir.deleteFolder,
+    setRoomPinned: dir.setRoomPinned,
+    assignRoomFolder: dir.assignRoomFolder,
+    setThreadPinned: dir.setThreadPinned,
     markThreadRead: dir.markThreadRead,
     beginSelfDelete: dir.beginSelfDelete,
     endSelfDelete: dir.endSelfDelete,

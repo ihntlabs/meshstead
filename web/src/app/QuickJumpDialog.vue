@@ -165,8 +165,8 @@ const allItems = computed<JumpItem[]>(() => {
     id: `room:${r.id}`,
     group: 'Rooms',
     label: r.name || 'Room',
-    subtitle: r.kind === 'Shared' ? 'Room' : r.kind === 'Private' ? 'Agent' : 'Direct message',
-    keywords: `${r.kind} room`,
+    subtitle: [r.kind === 'Shared' ? 'Room' : r.kind === 'Private' ? 'Agent' : 'Direct message', r.folderName].filter(Boolean).join(' · '),
+    keywords: `${r.kind} room ${r.folderName ?? ''} ${r.pinnedAt ? 'pinned' : ''}`.trim(),
     run: () => goTo(`/rooms/${encodeURIComponent(r.id)}`),
   }))
 

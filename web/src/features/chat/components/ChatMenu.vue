@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Ellipsis } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
@@ -28,8 +28,23 @@ const queryClient = useQueryClient()
 const confirming = ref(false)
 const confirmingYolo = ref(false)
 const renaming = ref(false)
+const pinning = shallowRef(false)
 const titleInput = ref('')
 const clearWorkspace = ref(false)
+
+async function togglePin() {
+  if (pinning.value) return
+  pinning.value = true
+  const next = !props.thread.pinnedAt
+  try {
+    await chat.setThreadPinned(props.thread.id, next)
+    toast.success(next ? 'Thread pinned.' : 'Thread unpinned.')
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : next ? 'Could not pin thread.' : 'Could not unpin thread.')
+  } finally {
+    pinning.value = false
+  }
+}
 
 watch(renaming, (open) => {
   if (open) titleInput.value = plainTitle(props.thread.title)
@@ -161,6 +176,12 @@ const mute = useMutation({
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" class="w-auto">
+      <DropdownMenuItem
+        v-if="!thread.isMain && (!chat.currentRoom?.archivedAt || Boolean(thread.pinnedAt))"
+        class="pointer-coarse:min-h-11"
+        :disabled="pinning"
+        @select="togglePin"
+      >{{ thread.pinnedAt ? 'Unpin thread' : 'Pin thread' }}</DropdownMenuItem>
       <DropdownMenuItem :disabled="hide.isPending.value" @select="hide.mutate()">Hide thread</DropdownMenuItem>
       <DropdownMenuItem
         v-if="!chat.currentRoom?.archivedAt && !thread.isMain"

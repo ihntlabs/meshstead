@@ -122,6 +122,7 @@ public static class PersonDataCatalog
         new(typeof(ThreadNotificationPref), PersonDataDisposition.EraseOwned, true, "PersonId"),
         new("SkillDigestRead", PersonDataDisposition.EraseOwned, false, "PersonId"),
         new(typeof(JobInboxState), PersonDataDisposition.EraseOwned, false, "Id == personId"),
+        new(typeof(PersonChatOrganization), PersonDataDisposition.EraseOwned, true, "Id == personId"),
 
         // ---- EraseOwned: Jobs & standing approvals ----
         new(typeof(Job), PersonDataDisposition.EraseOwned, true, "Owner == personId"),

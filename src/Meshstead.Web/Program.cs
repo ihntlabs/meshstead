@@ -745,6 +745,7 @@ builder.Services.AddMarten(sp =>
         // of two runs that open or close one outage only one posts its notice.
         opts.Schema.For<JobOutage>().Index(o => o.Owner).UseOptimisticConcurrency(true);
         opts.Schema.For<JobInboxState>().Index(s => s.OrgId).UseOptimisticConcurrency(true);
+        opts.Schema.For<PersonChatOrganization>().Index(o => o.OrgId).UseOptimisticConcurrency(true);
         opts.Schema.For<BackgroundProcessWatch>().Index(w => w.ThreadId).UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Subagents.SubagentRun>()
             .Index(r => r.ParentThreadId)

@@ -8,4 +8,5 @@ public sealed record MeResponse(
     OrgRole Role,
     string OrgName,
     IReadOnlyList<string>? EnabledPlugins = null,
-    string? AppVersion = null);
+    string? AppVersion = null,
+    IReadOnlyList<Meshstead.Web.Chat.ChatFolderView>? ChatFolders = null);
