@@ -1,6 +1,6 @@
 # Audit Findings & Hardening Tracker
 
-Last updated: `2026-12-29`
+Last updated: `2026-12-30`
 
 This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
 
@@ -13,7 +13,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 12 | 0 | 12 |
 | Deletion Management (`D1`-`D12`) | 13 | 0 | 13 |
-| Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
+| Product & Industry Gaps (`G1`-`G12`) | 1 | 11 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #454 / #455:** Org migration to `ihntlabs/meshstead`, `ubuntu-latest` CI runners.
@@ -153,7 +153,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 
 - [ ] **G1:** Regenerate, resend-from-edit, and conversation branching.
 - [ ] **G2:** Optional hard spend caps (current caps alert only).
-- [ ] **G3:** Supported backup script path for the default quickstart install.
+- [x] **G3:** Added supported quickstart backup and restore path to `deploy/backup.sh` (`--quickstart`, `--hardened`, `-f`/`--compose-file`, `--engine docker|podman`, `-h`/`--help` before env validation, plus `MESHSTEAD_BACKUP_MODE`, `MESHSTEAD_COMPOSE_FILE`, and `MESHSTEAD_BACKUP_ENGINE`) with fail-closed 4-way volume/host evidence auto-detection when `deploy/.env` is missing (protects hardened installs from silently switching to `compose.quickstart.yaml`), `COMPOSE_FILE` basename/path matching, and `docker compose` / `podman compose` selection ignoring `MESHSTEAD_ENGINE`. Quickstart mode writes four `0600` archives (`pg_dump -Fc`, `/data/keys` plus `/data/secrets` when present, `/data/artifacts` covering app bundles/uploads/SQLite `app-dbs`, and `/data/sandbox/workspaces/w` using anchored `--anchored --no-wildcards-match-slash` excludes for top-level `*.restoring.*`, `*.old.*`, and ephemeral `s-*` dirs while preserving user files and skipping `workspaces/c`), with `status <= 1` tolerance, `SIGTERM` `.partial` cleanup, top-level retention pruning, and `MESHSTEAD_BACKUP_OFFBOX` rsync copy. Forwarded `Meshstead__Backup__Days` and `Meshstead__Backup__OffBox` in `deploy/compose.quickstart.yaml`, cleaned `deploy/.env.example`, added `tests/deploy/quickstart_backup_test.sh` (105 checks), scrubbed env vars in `backup_retention_test.sh` and `ComposeConfig.cs`, updated `QuickstartComposeTests.cs` with always-running static YAML assertions, wired `QuickstartComposeTests` and all three deploy shell tests (plus scoped `shellcheck -x`) into `scripts/check-ci.sh` and `.github/workflows/ci.yml`, and documented non-destructive staged restore (`pg_restore --clean --if-exists --single-transaction` + same-volume staging/atomic swaps), env parity, cron `mkdir -p`, and online vs. stopped-`core`/`sandbox` snapshot consistency across `README.md`, `CONTRIBUTING.md`, `site/`, and `docs/`. *Notes / scope:* online cron backups are best-effort for live SQLite `app-dbs` and active workspaces; stop `core` and `sandbox` (leaving `postgres` up) for a consistent pre-upgrade snapshot.
 - [ ] **G4:** Chat import from other products (e.g. ChatGPT export).
 - [ ] **G5:** Optional TOTP second factor for password accounts.
 - [ ] **G6:** Per-person pinning, folders, or tags for rooms and threads.

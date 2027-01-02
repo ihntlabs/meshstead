@@ -57,7 +57,7 @@ ages_for() { # <days> -> sets KEEP_AGES and PRUNE_AGES
 run_script() {
   local script="$1" dir="$2" days="$3"
   : > "$STUB_LOG"
-  local -a env=(env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX)
+  local -a env=(env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX -u MESHSTEAD_BACKUP_MODE -u MESHSTEAD_COMPOSE_FILE -u MESHSTEAD_BACKUP_ENGINE -u MESHSTEAD_SANDBOX_DIR -u COMPOSE_FILE)
   [[ -z "$locale_name" ]] || env+=("LC_ALL=$locale_name")
   [[ "$days" == UNSET ]] || env+=("MESHSTEAD_BACKUP_DAYS=$days")
   case "$script" in
@@ -182,7 +182,7 @@ run_script backup.sh "$dir" UNSET; code=$?
 # The environment's own off-box value wins over the file's.
 printf 'MESHSTEAD_BACKUP_OFFBOX=nas:/file/\n' > "$tmp/deploy/.env"
 dir="$tmp/e3"; rm -rf "$dir"; mkdir -p "$dir"; : > "$STUB_LOG"
-env -u MESHSTEAD_BACKUP_DAYS MESHSTEAD_BACKUP_OFFBOX=nas:/env/ MESHSTEAD_BACKUP_DIR="$dir" bash "$tmp/deploy/backup.sh" > "$tmp/out" 2>&1
+env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_MODE -u MESHSTEAD_COMPOSE_FILE -u MESHSTEAD_BACKUP_ENGINE -u MESHSTEAD_SANDBOX_DIR -u COMPOSE_FILE MESHSTEAD_BACKUP_OFFBOX=nas:/env/ MESHSTEAD_BACKUP_DIR="$dir" bash "$tmp/deploy/backup.sh" > "$tmp/out" 2>&1
 grep -qx 'rsync nas:/env/' "$STUB_LOG" && ok || bad "the environment's off-box value did not win over deploy/.env"
 rm -f "$tmp/deploy/.env"
 
