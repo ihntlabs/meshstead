@@ -274,7 +274,7 @@ describe('room retention notices and menus', () => {
       await flushPromises()
     })
     const labels = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((e) => e.textContent?.trim())
-    expect(labels).toEqual(['Notifications (All)', 'Chat retention…'])
+    expect(labels).toEqual(['Notifications (All)', 'Pin room', 'Move to folder…', 'Chat retention…'])
     await flushPromises()
     expect(menu.textContent).toContain('Amanda set chat retention to 30 days')
   })
