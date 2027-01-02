@@ -8,18 +8,30 @@ import type { PersonSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { nouns } from '@/shared/nouns'
 import { keys } from '@/shared/query/keys'
-import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
-import { Skeleton } from '@/shared/ui/skeleton'
-import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
-import { addPerson, deactivatePerson, erasePerson, inviteLink, listPeople, listSignIns, reactivatePerson, reissueInvite, type Role, updatePersonEmail, updatePersonRole } from '../api'
+import { Skeleton } from '@/shared/ui/skeleton'
+import {
+  addPerson,
+  deactivatePerson,
+  erasePerson,
+  inviteLink,
+  listPeople,
+  listSignIns,
+  reactivatePerson,
+  reissueInvite,
+  resetPersonTotp,
+  type Role,
+  updatePersonEmail,
+  updatePersonRole,
+} from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import InviteLink from '../components/InviteLink.vue'
+import PersonMemberRow from '../components/PersonMemberRow.vue'
 
 const queryClient = useQueryClient()
 const session = useSession()
@@ -38,15 +50,16 @@ const rows = computed(() => {
       ways: signIn ? signInWays(signIn.passkey, signIn.password) : null,
       signInName: signIn?.name ?? null,
       email: signIn?.email ?? null,
+      totpEnabled: Boolean(signIn?.totp),
     }
   })
 })
+
 const name = ref('')
 const role = ref<Role>('Member')
 const email = ref('')
 const invite = ref<{ personId: string; name: string; link: string; emailSent: boolean } | null>(null)
 
-// Adding a person changes the list, so it is refetched; the invite link is the answer that only the form has.
 const addPersonMutation = useMutation({
   mutationFn: (input: { displayName: string; role: Role; email: string | null }) =>
     addPerson(input.displayName, input.role, input.email),
@@ -116,12 +129,6 @@ const emailMutation = useMutation({
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update email.'),
 })
 
-function saveEmail(personId: string) {
-  emailMutation.mutate({ personId, nextEmail: emailDraft.value.trim() || null })
-}
-
-const confirmDeactivate = ref<PersonSummary | null>(null)
-
 const roleMutation = useMutation({
   mutationFn: ({ personId, nextRole }: { personId: string; nextRole: Role }) => updatePersonRole(personId, nextRole),
   onSuccess: (_res, { nextRole }) => {
@@ -131,6 +138,7 @@ const roleMutation = useMutation({
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update role.'),
 })
 
+const confirmDeactivate = ref<PersonSummary | null>(null)
 const deactivateMutation = useMutation({
   mutationFn: (personId: string) => deactivatePerson(personId),
   onSuccess: () => {
@@ -140,7 +148,6 @@ const deactivateMutation = useMutation({
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not deactivate member.'),
 })
-
 const confirmDeactivateOpen = computed({
   get: () => confirmDeactivate.value !== null,
   set: (value: boolean) => {
@@ -157,8 +164,25 @@ const reactivateMutation = useMutation({
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not reactivate member.'),
 })
 
-const confirmErase = ref<PersonSummary | null>(null)
+const confirmResetTotp = ref<PersonSummary | null>(null)
+const resetTotpMutation = useMutation({
+  mutationFn: (personId: string) => resetPersonTotp(personId),
+  onSuccess: () => {
+    confirmResetTotp.value = null
+    toast.success('Two-factor authentication reset. Their active sessions were signed out.')
+    void queryClient.invalidateQueries({ queryKey: keys.people.root() })
+    void queryClient.invalidateQueries({ queryKey: keys.adminAudit.root() })
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not reset two-factor authentication.'),
+})
+const confirmResetTotpOpen = computed({
+  get: () => confirmResetTotp.value !== null,
+  set: (value: boolean) => {
+    if (!value && !resetTotpMutation.isPending.value) confirmResetTotp.value = null
+  },
+})
 
+const confirmErase = ref<PersonSummary | null>(null)
 const eraseMutation = useMutation({
   mutationFn: (personId: string) => erasePerson(personId),
   onSuccess: () => {
@@ -171,7 +195,6 @@ const eraseMutation = useMutation({
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not erase member data.'),
 })
-
 const confirmEraseOpen = computed({
   get: () => confirmErase.value !== null,
   set: (value: boolean) => {
@@ -246,98 +269,47 @@ const confirmEraseOpen = computed({
         </li>
       </ul>
       <ul v-else class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft">
-        <li
-          v-for="{ person, ways, signInName, email: personEmail } in rows"
-          :key="person.id"
-          :data-person-row="person.id"
-          :class="['flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5', person.erasedAt ? 'opacity-60' : '']"
-        >
-          <SpeakerAvatar :name="person.displayName" />
-          <span class="flex min-w-0 flex-1 flex-col">
-            <span class="truncate font-semibold">{{ person.displayName }}</span>
-            <span v-if="ways && !person.erasedAt" class="text-sm text-muted-foreground">
-              <span data-sign-in>Signs in with: {{ ways }}</span>
-              <template v-if="signInName">
-                · <span data-sign-in-name class="font-mono">{{ signInName }}</span>
-              </template>
-            </span>
-            <form v-if="editingEmailFor === person.id && !person.erasedAt" class="mt-1 flex flex-wrap items-center gap-1.5" @submit.prevent="saveEmail(person.id)">
-              <Input
-                v-model="emailDraft"
-                type="email"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                placeholder="member@example.com"
-                aria-label="Member email"
-                class="h-8 w-52 text-sm"
-              />
-              <Button type="submit" size="sm" :disabled="emailMutation.isPending.value">Save</Button>
-              <Button type="button" variant="ghost" size="sm" @click="editingEmailFor = null">Cancel</Button>
-            </form>
-            <span v-else-if="personEmail && !person.erasedAt" data-person-email class="text-sm text-muted-foreground">{{ personEmail }}</span>
-          </span>
-          <Badge :variant="person.role === 'Admin' ? 'default' : 'secondary'">{{ person.role }}</Badge>
-          <Badge v-if="person.erasedAt" data-erased-badge variant="outline" class="border-border bg-muted text-muted-foreground">Erased</Badge>
-          <Badge v-else-if="person.disabledAt" variant="destructive">Disabled</Badge>
-          <div v-if="!person.erasedAt" class="flex flex-wrap items-center gap-1 max-sm:basis-full max-sm:pl-12">
-            <Button
-              v-if="!person.disabledAt"
-              variant="ghost"
-              size="sm"
-              class="pointer-coarse:min-h-11"
-              :disabled="roleMutation.isPending.value"
-              @click="roleMutation.mutate({ personId: person.id, nextRole: person.role === 'Admin' ? 'Member' : 'Admin' })"
-            >
-              {{ person.role === 'Admin' ? 'Make Member' : 'Make Admin' }}
-            </Button>
-            <Button
-              v-if="!person.disabledAt && editingEmailFor !== person.id"
-              variant="ghost"
-              size="sm"
-              class="pointer-coarse:min-h-11"
-              @click="startEditEmail(person.id, personEmail)"
-            >
-              {{ personEmail ? 'Edit email' : 'Add email' }}
-            </Button>
-            <Button v-if="!person.disabledAt" variant="ghost" size="sm" class="pointer-coarse:min-h-11" @click="newLink(person, false)">New invite link</Button>
-            <Button v-if="!person.disabledAt && personEmail" variant="ghost" size="sm" class="pointer-coarse:min-h-11" @click="newLink(person, true)">Send invite email</Button>
-            <Button
-              v-if="!person.disabledAt"
-              variant="ghost"
-              size="sm"
-              class="text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11"
-              :disabled="deactivateMutation.isPending.value"
-              @click="confirmDeactivate = person"
-            >
-              Deactivate
-            </Button>
-            <template v-else>
-              <Button
-                variant="ghost"
-                size="sm"
-                class="pointer-coarse:min-h-11"
-                :disabled="reactivateMutation.isPending.value"
-                @click="reactivateMutation.mutate(person.id)"
-              >
-                Reactivate
-              </Button>
-              <Button
-                v-if="person.id !== session.me?.personId"
-                variant="ghost"
-                size="sm"
-                data-testid="person-erase"
-                class="text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11"
-                :disabled="eraseMutation.isPending.value"
-                @click="confirmErase = person"
-              >
-                Erase data
-              </Button>
-            </template>
-          </div>
-        </li>
+        <PersonMemberRow
+          v-for="row in rows"
+          :key="row.person.id"
+          v-model:email-draft="emailDraft"
+          :person="row.person"
+          :ways="row.ways"
+          :sign-in-name="row.signInName"
+          :email="row.email"
+          :totp-enabled="row.totpEnabled"
+          :is-self="row.person.id === session.me?.personId"
+          :editing-email="editingEmailFor === row.person.id"
+          :role-busy="roleMutation.isPending.value"
+          :email-busy="emailMutation.isPending.value"
+          :deactivate-busy="deactivateMutation.isPending.value"
+          :reactivate-busy="reactivateMutation.isPending.value"
+          :erase-busy="eraseMutation.isPending.value"
+          :reset-totp-busy="resetTotpMutation.isPending.value"
+          @change-role="roleMutation.mutate({ personId: row.person.id, nextRole: $event })"
+          @start-edit-email="startEditEmail(row.person.id, row.email)"
+          @save-email="emailMutation.mutate({ personId: row.person.id, nextEmail: emailDraft.trim() || null })"
+          @cancel-edit-email="editingEmailFor = null"
+          @new-invite="newLink(row.person, $event)"
+          @deactivate="confirmDeactivate = row.person"
+          @reactivate="reactivateMutation.mutate(row.person.id)"
+          @erase="confirmErase = row.person"
+          @reset-totp="confirmResetTotp = row.person"
+        />
       </ul>
     </section>
+
+    <ConfirmDialog
+      v-model:open="confirmResetTotpOpen"
+      :title="`Reset two-factor for ${confirmResetTotp?.displayName ?? 'member'}?`"
+      description="This removes their authenticator setup and all recovery codes, and signs them out of all active sessions. They can set up two-factor authentication again after signing in."
+      confirm-label="Reset 2FA"
+      confirming-label="Resetting…"
+      variant="destructive"
+      :busy="resetTotpMutation.isPending.value"
+      confirm-test-id="confirm-reset-totp"
+      @confirm="confirmResetTotp && resetTotpMutation.mutate(confirmResetTotp.id)"
+    />
 
     <ConfirmDialog
       v-model:open="confirmDeactivateOpen"

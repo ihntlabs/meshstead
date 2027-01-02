@@ -1,5 +1,7 @@
 using Marten;
+using Meshstead.Auth;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -178,9 +180,27 @@ public static class PasswordRegisterEndpoint
         await session.SaveChangesAsync(ct);
 
         await SignIns.DeleteAllUserSessionsAsync(store, person.Id, ct);
-        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
         if (invite.Invite.IsRecovery)
             cascade.Add(new NotifySecurityEvent(person.OrgId, person.Id, SecurityAlertKind.RecoveryCompleted));
+
+        var totp = await session.LoadAsync<UserTotp>(person.Id, ct);
+        if (totp is { Enabled: true })
+        {
+            var dataProtection = context.RequestServices.GetRequiredService<IDataProtectionProvider>();
+            TwoFactorChallengeCookie.Issue(
+                context,
+                dataProtection,
+                user.PersonId,
+                user.SecurityStamp ?? "",
+                now,
+                isRecoveryReset: invite.Invite.IsRecovery);
+            return (Results.Ok(new PasswordSignInChallengeResponse()), cascade);
+        }
+
+        if (context.Request.Cookies.ContainsKey(TwoFactorChallengeCookie.CookieName))
+            TwoFactorChallengeCookie.Clear(context);
+
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
         return (Results.NoContent(), cascade);
     }
 

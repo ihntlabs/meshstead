@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Marten;
 using Meshstead.Auth;
 using Meshstead.Identity;
@@ -52,8 +53,10 @@ public static class RemovePasswordEndpoint
     /// <summary>
     /// Removes the caller's password and clears their chosen sign-in name back to the placeholder.
     /// Intentionally allowed even under <c>SsoOnly</c> so users can shed local password credentials.
+    /// Deletes <see cref="UserTotp"/> in Marten before updating EF Identity so a failed step never
+    /// strands a passwordless account with an orphaned active TOTP document.
     /// </summary>
-    // Idiom deviation: 409/500 is decided by Identity's UpdateAsync write.
+    // Idiom deviation: deletes UserTotp before Identity's UpdateAsync write so cross-store failure never orphans TOTP.
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverineDelete("/api/me/password")]
     public static async Task<(IResult, OutgoingMessages)> Delete(
@@ -67,6 +70,14 @@ public static class RemovePasswordEndpoint
         TimeProvider clock,
         CancellationToken ct)
     {
+        // Step 1: Delete Marten UserTotp before EF Identity clears PasswordHash.
+        await using (var s = store.LightweightSession())
+        {
+            s.Delete<UserTotp>(caller.Id);
+            await s.SaveChangesAsync(ct);
+        }
+
+        // Step 2: Clear PasswordHash and rotate SecurityStamp in EF Identity.
         login.PasswordHash = null;
         login.UserName = login.PersonId.ToString("N");
         login.AccessFailedCount = 0;
@@ -91,7 +102,12 @@ public static class RemovePasswordEndpoint
             return (err, []);
         }
 
-        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock, keepTime: true, ct: ct);
+        // Step 3: Downgrade "pwd+totp" -> "pwd" while preserving "passkey" / "oidc", and patch UserSession.SignInMethod.
+        var currentAmr = context.User.FindFirstValue("amr");
+        var nextAmr = currentAmr == SignIns.PasswordTotpAmr ? "pwd" : currentAmr;
+        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
+            keepTime: true, overrideAmr: nextAmr, ct: ct);
+        TwoFactorChallengeCookie.Clear(context);
         return (Results.NoContent(), [new NotifySecurityEvent(caller.OrgId, caller.Id, SecurityAlertKind.PasswordRemoved)]);
     }
 }

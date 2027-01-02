@@ -393,6 +393,7 @@ builder.Services.AddSingleton<Meshstead.Tools.Admin.IChannelConfigReloadNotifier
 // Providers come from configuration and from what admins store in the app (keys encrypted with Data
 // Protection, so they are readable only by this install); configuration wins.
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
+builder.Services.AddSingleton<Meshstead.Auth.ITotpSecretProtector, DataProtectionTotpSecretProtector>();
 builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<ISecretProtector>()));
 builder.Services.AddSingleton<OpenAiCompatibleClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(),
@@ -510,6 +511,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Connections.OAuthClientsConfig>().Identity(c => c.OrgId);
         opts.Schema.For<Meshstead.Connections.OAuthConnectFlowState>().Index(s => s.ExpiresAt);
         opts.Schema.For<Meshstead.Auth.UserSession>().Index(s => s.PersonId).Index(s => s.ExpiresAt);
+        opts.Schema.For<Meshstead.Auth.UserTotp>()
+            .Index(t => t.OrgId)
+            .Index(t => t.PersonId)
+            .UseOptimisticConcurrency(true);
         // Two registrations with one invite can race; the claim is version-checked, so the loser is refused, never a second login.
         opts.Schema.For<Invite>().Index(i => i.PersonId).UseOptimisticConcurrency(true);
         opts.Schema.For<EmailVerificationToken>()

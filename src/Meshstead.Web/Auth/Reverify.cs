@@ -1,5 +1,9 @@
+using System.Security.Cryptography;
 using System.Text.Json;
+using JasperFx;
 using Marten;
+using Marten.Exceptions;
+using Meshstead.Auth;
 using Meshstead.Identity;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -13,7 +17,7 @@ namespace Meshstead.Web.Auth;
 
 public sealed record CompletePasskeyReverify(JsonElement Credential);
 
-public sealed record VerifyPassword(string Password);
+public sealed record VerifyPassword(string Password, string? Code = null);
 
 public static class BeginPasskeyReverifyEndpoint
 {
@@ -125,7 +129,7 @@ public static class PasswordReverifyEndpoint
         UserManager<MeshsteadUser> users) =>
         SignIns.LoadLoginAsync(caller, users);
 
-    // Idiom deviation: IsCurrentPasswordAsync writes failed-attempt counts on mismatch.
+    // Idiom deviation: IsCurrentPasswordAsync writes failed-attempt counts on mismatch, and TOTP step-up updates UserTotp under optimistic concurrency.
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/reverify/password")]
     public static async Task<IResult> Post(
@@ -134,14 +138,117 @@ public static class PasswordReverifyEndpoint
         [NotBody] MeshsteadUser login,
         UserManager<MeshsteadUser> users,
         IdentityDb db,
+        IDocumentStore store,
+        ITotpSecretProtector protector,
         SignInManager<MeshsteadUser> signIn,
         HttpContext context,
-        TimeProvider clock)
+        TimeProvider clock,
+        CancellationToken ct)
     {
         if (!await SignIns.IsCurrentPasswordAsync(users, db, login, cmd.Password))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
 
-        await SignIns.RefreshRecentSignInAsync(context, signIn, login, clock, fallbackAmr: "pwd");
+        await using var w = store.LightweightSession();
+        var totp = await w.LoadAsync<UserTotp>(caller.Id, ct);
+        if (totp is not { Enabled: true })
+        {
+            await SignIns.RefreshRecentSignInAsync(context, signIn, login, clock, fallbackAmr: "pwd");
+            return Results.NoContent();
+        }
+
+        var now = clock.GetUtcNow();
+        var candidate = cmd.Code is { Length: <= 64 } raw ? raw : null;
+        var matched = false;
+        var replayed = false;
+        var usedRecoveryCode = false;
+        long? matchedStep = null;
+        var matchedRecoveryIndex = -1;
+
+        if (candidate is not null && TotpAuthenticator.TryNormalizeCode(candidate, out _))
+        {
+            if (totp.ProtectedSecret is { Length: > 0 } protectedSecret
+                && protector.TryUnprotect(caller.Id, protectedSecret, out var secretBytes))
+            {
+                try
+                {
+                    if (secretBytes.Length == TotpAuthenticator.SecretByteLength)
+                    {
+                        var outcome = TotpAuthenticator.Verify(secretBytes, candidate, now, totp.LastUsedTimeStep);
+                        replayed = outcome.IsReplayed;
+                        if (outcome.IsMatch && outcome.MatchedStep is { } step)
+                        {
+                            matched = true;
+                            matchedStep = step;
+                        }
+                    }
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(secretBytes);
+                }
+            }
+        }
+        else if (candidate is not null && TotpRecoveryCodes.IsRecoveryCodeShape(candidate))
+        {
+            if (TotpRecoveryCodes.TryMatch(totp.RecoveryCodes, candidate, out matchedRecoveryIndex))
+            {
+                matched = true;
+                usedRecoveryCode = true;
+            }
+        }
+
+        if (replayed)
+            return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.TotpCodeJustUsedTitle);
+
+        if (!matched)
+        {
+            await SignIns.CountFailureAsync(users, db, login);
+            return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.InvalidTotpOrRecoveryCodeTitle);
+        }
+
+        if (usedRecoveryCode)
+            totp.RecoveryCodes.RemoveAt(matchedRecoveryIndex);
+        else if (matchedStep is { } step)
+            totp.LastUsedTimeStep = step;
+        totp.LastVerifiedAt = now;
+        w.Update(totp);
+
+        try
+        {
+            await w.SaveChangesAsync(ct);
+        }
+        catch (NonExistentDocumentException)
+        {
+            return SignIns.Refused(StatusCodes.Status409Conflict, SignInRules.ConcurrencyConflictTitle);
+        }
+        catch (ConcurrencyException)
+        {
+            if (!usedRecoveryCode || candidate is null)
+                return SignIns.Refused(StatusCodes.Status409Conflict, SignInRules.ConcurrencyConflictTitle);
+
+            await using var w2 = store.LightweightSession();
+            var retryTotp = await w2.LoadAsync<UserTotp>(caller.Id, ct);
+            if (retryTotp is not { Enabled: true }
+                || !TotpRecoveryCodes.TryMatch(retryTotp.RecoveryCodes, candidate, out var retryIdx))
+            {
+                return SignIns.Refused(StatusCodes.Status409Conflict, SignInRules.ConcurrencyConflictTitle);
+            }
+
+            retryTotp.RecoveryCodes.RemoveAt(retryIdx);
+            retryTotp.LastVerifiedAt = now;
+            w2.Update(retryTotp);
+            try
+            {
+                await w2.SaveChangesAsync(ct);
+            }
+            catch (Exception e) when (e is NonExistentDocumentException or ConcurrencyException)
+            {
+                return SignIns.Refused(StatusCodes.Status409Conflict, SignInRules.ConcurrencyConflictTitle);
+            }
+        }
+
+        await SignIns.ResetFailuresAsync(db, login.Id);
+        await SignIns.RefreshRecentSignInAsync(context, signIn, login, clock, fallbackAmr: SignIns.PasswordTotpAmr);
         return Results.NoContent();
     }
 }
