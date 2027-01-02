@@ -27,4 +27,4 @@ public sealed record ThreadView(Guid Id, string Title, DateTimeOffset StartedAt,
     IReadOnlyList<PromptCacheEntryView>? PromptCache = null,
     Guid? ContinuedFromThreadId = null, string? ContinuedFromTitle = null,
     Guid? ContinuedToThreadId = null, string? ContinuedToTitle = null,
-    int CompactionCount = 0);
+    int CompactionCount = 0, DateTimeOffset? PinnedAt = null);

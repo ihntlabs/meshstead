@@ -548,6 +548,7 @@ public static class ErasePersonHandler
         session.DeleteWhere<ThreadNotificationPref>(p => p.PersonId == personId);
         session.DeleteWhere<SkillDigestRead>(r => r.PersonId == personId);
         session.Delete<JobInboxState>(personId);
+        session.Delete<PersonChatOrganization>(personId);
 
         session.DeleteWhere<Job>(j => j.OrgId == orgId && j.Owner == personId);
         session.DeleteWhere<JobOutage>(o => o.Owner == personId);

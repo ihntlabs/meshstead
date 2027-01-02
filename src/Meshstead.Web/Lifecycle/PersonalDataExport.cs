@@ -52,6 +52,7 @@ public static class PersonalDataExport
         nameof(ChannelAccount),
         nameof(RoomNotificationPref),
         nameof(ThreadNotificationPref),
+        nameof(PersonChatOrganization),
         nameof(Job),
         nameof(StandingApprovalRule),
         nameof(Memory),
@@ -97,6 +98,7 @@ public static class PersonalDataExport
         "channels/linked-accounts",
         "preferences/room-notifications",
         "preferences/thread-notifications",
+        "preferences/chat-organization",
         "jobs",
         "approvals/standing-approvals",
         "memories",
@@ -170,6 +172,7 @@ public static class PersonalDataExport
         IReadOnlyList<ChannelAccountDto> LinkedChannels,
         IReadOnlyList<RoomNotificationPrefDto> RoomNotificationPrefs,
         IReadOnlyList<ThreadNotificationPrefDto> ThreadNotificationPrefs,
+        ChatOrganizationDto ChatOrganization,
         IReadOnlyList<JobDto> Jobs,
         IReadOnlyList<StandingApprovalDto> StandingApprovals,
         IReadOnlyList<MemoryDto> Memories,
@@ -223,6 +226,7 @@ public static class PersonalDataExport
             .Where(p => p.PersonId == personId)
             .OrderBy(p => p.ThreadId)
             .ToList();
+        var chatOrgTask = batch.Load<PersonChatOrganization>(personId);
         var standingRulesTask = batch.Query<StandingApprovalRule>()
             .Where(r => r.OrgId == orgId && r.Owner == personId)
             .OrderBy(r => r.CreatedAt)
@@ -245,6 +249,7 @@ public static class PersonalDataExport
         var channels = await channelsTask;
         var roomPrefs = await roomPrefsTask;
         var threadPrefs = await threadPrefsTask;
+        var chatOrg = await chatOrgTask;
         var standingRules = await standingRulesTask;
         var personalAgents = await personalAgentsTask;
         var rooms = (await roomsTask)
@@ -490,6 +495,38 @@ public static class PersonalDataExport
             p.Level.ToString(),
             p.MutedUntil)).ToList();
 
+        var liveRoomIds = rooms.Select(r => r.Id).ToHashSet();
+        var liveThreadIds = openThreads.Select(t => t.Id).ToHashSet();
+        var validFolderIds = chatOrg?.Folders.Select(f => f.Id).ToHashSet() ?? [];
+        var chatOrgDto = new ChatOrganizationDto(
+            chatOrg is null
+                ? []
+                : [.. chatOrg.Folders
+                    .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(f => f.CreatedAt)
+                    .ThenBy(f => f.Id)
+                    .Select(f => new ChatFolderExportDto(f.Id, f.Name, f.CreatedAt))],
+            chatOrg is null
+                ? []
+                : [.. chatOrg.PinnedRooms
+                    .Where(kv => liveRoomIds.Contains(kv.Key))
+                    .OrderBy(kv => kv.Value)
+                    .ThenBy(kv => kv.Key)
+                    .Select(kv => new PinnedRoomExportDto(kv.Key, kv.Value))],
+            chatOrg is null
+                ? []
+                : [.. chatOrg.PinnedThreads
+                    .Where(kv => liveThreadIds.Contains(kv.Key))
+                    .OrderBy(kv => kv.Value)
+                    .ThenBy(kv => kv.Key)
+                    .Select(kv => new PinnedThreadExportDto(kv.Key, kv.Value))],
+            chatOrg is null
+                ? []
+                : [.. chatOrg.RoomFolders
+                    .Where(kv => liveRoomIds.Contains(kv.Key) && validFolderIds.Contains(kv.Value))
+                    .OrderBy(kv => kv.Key)
+                    .Select(kv => new RoomFolderAssignmentExportDto(kv.Key, kv.Value))]);
+
         var jobDtos = jobs.Select(j => new JobDto(
             j.Id,
             j.Agent,
@@ -624,6 +661,7 @@ public static class PersonalDataExport
             channelDtos,
             roomPrefDtos,
             threadPrefDtos,
+            chatOrgDto,
             jobDtos,
             standingDtos,
             memoryDtos,
@@ -678,6 +716,7 @@ public static class PersonalDataExport
         await WriteJsonAsync(archive, "channels/linked-accounts.json", plan.LinkedChannels, ct);
         await WriteJsonAsync(archive, "preferences/room-notifications.json", plan.RoomNotificationPrefs, ct);
         await WriteJsonAsync(archive, "preferences/thread-notifications.json", plan.ThreadNotificationPrefs, ct);
+        await WriteJsonAsync(archive, "preferences/chat-organization.json", plan.ChatOrganization, ct);
         await WriteJsonAsync(archive, "jobs/jobs.json", plan.Jobs, ct);
         await WriteJsonAsync(archive, "approvals/standing-approvals.json", plan.StandingApprovals, ct);
         await WriteJsonAsync(archive, "memories/memories.json", plan.Memories, ct);
@@ -1278,6 +1317,20 @@ public static class PersonalDataExport
     internal sealed record RoomNotificationPrefDto(Guid RoomId, string Level, DateTimeOffset? MutedUntil);
 
     internal sealed record ThreadNotificationPrefDto(Guid ThreadId, Guid RoomId, string Level, DateTimeOffset? MutedUntil);
+
+    internal sealed record ChatFolderExportDto(Guid Id, string Name, DateTimeOffset CreatedAt);
+
+    internal sealed record PinnedRoomExportDto(Guid RoomId, DateTimeOffset PinnedAt);
+
+    internal sealed record PinnedThreadExportDto(Guid ThreadId, DateTimeOffset PinnedAt);
+
+    internal sealed record RoomFolderAssignmentExportDto(Guid RoomId, Guid FolderId);
+
+    internal sealed record ChatOrganizationDto(
+        IReadOnlyList<ChatFolderExportDto> Folders,
+        IReadOnlyList<PinnedRoomExportDto> PinnedRooms,
+        IReadOnlyList<PinnedThreadExportDto> PinnedThreads,
+        IReadOnlyList<RoomFolderAssignmentExportDto> RoomFolders);
 
     internal sealed record JobScheduleDto(string? Cron, DateTimeOffset? Once);
 
