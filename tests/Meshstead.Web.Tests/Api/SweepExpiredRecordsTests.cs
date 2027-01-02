@@ -339,7 +339,10 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task sweep_prunes_ollama_model_pulls_and_ollama_audit_kinds_at_boundaries()
     {
-        var now = f.Clock.GetUtcNow();
+        // Truncate to whole seconds so exact-boundary comparisons cannot flip when Postgres
+        // rounds 100ns JSONB ticks to 1us while Npgsql truncates the DateTimeOffset parameter.
+        var rawNow = f.Clock.GetUtcNow();
+        var now = new DateTimeOffset(rawNow.Year, rawNow.Month, rawNow.Day, rawNow.Hour, rawNow.Minute, rawNow.Second, TimeSpan.Zero);
         var orgId = Guid.NewGuid();
         var actor = Guid.NewGuid();
         var org = new Organization { Id = orgId, Name = "OllamaSweepOrg", AuditRetentionDays = 30 };
