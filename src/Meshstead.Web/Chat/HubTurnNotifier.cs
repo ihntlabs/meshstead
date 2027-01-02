@@ -246,6 +246,35 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             _ => authorPersonRead is not null ? (await authorPersonRead)?.DisplayName : null,
         };
 
+        object? attempts = null;
+        if (record.AuthorKind == AuthorKind.Agent && record.InReplyTo is { } triggerId && room is not null)
+        {
+            // Wall-1: hydrate live attempts strictly for the whole room audience, never {speaker},
+            // so a private attempt is never broadcast to other members of a shared room.
+            var roomAudience = room.People.Select(p => new PersonId(p)).ToHashSet();
+            var rawAttempts = await new MartenConversationReader(q).ReadRegeneratedAttemptsAsync(
+                new ThreadId(record.ThreadId), [triggerId], roomAudience, org, CancellationToken.None);
+            var agentAttempts = rawAttempts
+                .Where(a => string.Equals(a.AuthorId, record.AuthorId, StringComparison.Ordinal))
+                .ToList();
+            if (agentAttempts.Count > 1)
+            {
+                var attemptNames = agentAttempts.Any(a => a.Reactions is { Count: > 0 })
+                    ? await AuthorNames.LoadAsync(q, record.OrgId, CancellationToken.None)
+                    : null;
+                attempts = agentAttempts.Select(a => new MessageAttemptView(
+                    a.Id,
+                    a.TurnId,
+                    a.Text,
+                    a.At,
+                    a.Fallback,
+                    a.RoutingNote,
+                    MessageAttachmentView.ListOf(a),
+                    attemptNames is not null ? MessageReactionGroupView.ListOf(a, attemptNames) : null,
+                    Superseded: a.SupersededAt is not null)).ToList();
+            }
+        }
+
         await SendWithRoomAsync(record.ThreadId, room, p => VisibilityPolicy.CanSee(p, visibility, org), "messagePosted", new
         {
             messageId = record.Id,
@@ -263,6 +292,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             inReplyTo = record.InReplyTo,
             agentHop = record.AgentHop,
             editedAt = record.EditedAt,
+            attempts,
         });
 
         // An agent's post restarts its idle clock, so clients get the new expiry.
@@ -302,6 +332,22 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         {
             messageId = m.MessageId,
             threadId = m.ThreadId,
+        });
+    }
+
+    /// <summary>Tells connections currently in the thread that an agent reply was superseded.</summary>
+    public async Task MessageSuperseded(BroadcastMessageSuperseded m)
+    {
+        await using var q = store.QuerySession();
+        var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(m.OrgId), CancellationToken.None);
+        var visibility = RecordVisibility.From(m.Scope);
+
+        await SendAsync(m.ThreadId, m.RoomId, p => VisibilityPolicy.CanSee(p, visibility, org), ChatHub.MessageSuperseded, new
+        {
+            messageId = m.MessageId,
+            threadId = m.ThreadId,
+            kind = m.Kind,
+            replacementTurnId = m.ReplacementTurnId,
         });
     }
 

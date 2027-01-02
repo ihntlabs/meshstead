@@ -140,7 +140,7 @@ internal static class DownloadZip
             afterVersion = batch[^1].Version;
         }
 
-        var chatFiles = await FilterOffRecordArtifactsAsync(query, rawChatFiles, offRecordTurnIds, offRecordMessageIds, ct);
+        var chatFiles = await FilterOffRecordArtifactsAsync(query, rawChatFiles, offRecordTurnIds, offRecordMessageIds, chat.SupersededTurns, ct);
 
         var exportedAttachments = new List<ExportedAttachment>();
         var attachmentsByMessage = new Dictionary<Guid, List<ExportedAttachment>>();
@@ -208,12 +208,15 @@ internal static class DownloadZip
         IReadOnlyList<ChatArtifact> artifacts,
         IReadOnlyCollection<Guid> offRecordTurnIds,
         IReadOnlyCollection<Guid> offRecordMessageIds,
+        IReadOnlySet<Guid>? supersededTurnIds,
         CancellationToken ct)
     {
-        if (artifacts.Count == 0 || (offRecordTurnIds.Count == 0 && offRecordMessageIds.Count == 0))
+        if (artifacts.Count == 0 || (offRecordTurnIds.Count == 0 && offRecordMessageIds.Count == 0 && (supersededTurnIds is null || supersededTurnIds.Count == 0)))
             return artifacts;
 
         var excludedTurns = new HashSet<Guid>(offRecordTurnIds);
+        if (supersededTurnIds is { Count: > 0 })
+            excludedTurns.UnionWith(supersededTurnIds);
         if (offRecordMessageIds.Count > 0)
         {
             var offRecordMsgSet = offRecordMessageIds as IReadOnlySet<Guid> ?? offRecordMessageIds.ToHashSet();

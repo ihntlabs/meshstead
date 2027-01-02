@@ -1,11 +1,14 @@
 using Marten;
+using Meshstead.Artifacts;
 using Meshstead.Messages;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 using Wolverine;
 using Wolverine.Attributes;
+using Wolverine.ErrorHandling;
 using Wolverine.Persistence;
+using Wolverine.Runtime.Handlers;
 
 namespace Meshstead.Web.Chat;
 
@@ -183,4 +186,43 @@ public static class BroadcastMessageReactionsChangedHandler
 {
     public static Task Handle(Meshstead.Messages.BroadcastMessageReactionsChanged m, [Entity("MessageId", Required = false)] MessageRecord? record, HubTurnNotifier hub) =>
         record is null ? Task.CompletedTask : hub.MessageReactionsChanged(record);
+}
+
+/// <summary>Tells the thread's connections that an agent reply was superseded by regenerate or edit-and-resend.</summary>
+[MessageIdentity("meshstead.message.superseded.v1")]
+public sealed record BroadcastMessageSuperseded(
+    Guid MessageId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    string Scope,
+    SupersedeKind Kind,
+    Guid? ReplacementTurnId = null) : Meshstead.Messages.IThreadBroadcast;
+
+public static class BroadcastMessageSupersededHandler
+{
+    public static Task Handle(BroadcastMessageSuperseded m, HubTurnNotifier hub) =>
+        hub.MessageSuperseded(m);
+}
+
+/// <summary>Deletes an orphaned thread blob folder left behind by a rolled-back branch commit.</summary>
+[MessageIdentity("meshstead.chat.delete-orphan-thread-blobs.v1")]
+public sealed record DeleteOrphanThreadBlobs(Guid ThreadId);
+
+public static class DeleteOrphanThreadBlobsHandler
+{
+    public static readonly TimeSpan[] Retries =
+        [TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5)];
+
+    public static void Configure(HandlerChain chain) =>
+        chain.OnException<IOException>()
+            .Or<UnauthorizedAccessException>()
+            .Or<HttpRequestException>()
+            .ScheduleRetry(Retries);
+
+    public static async Task HandleAsync(DeleteOrphanThreadBlobs m, IArtifactFileStore files, ILogger<DeleteOrphanThreadBlobs> logger)
+    {
+        await files.DeleteThreadAsync(m.ThreadId);
+        logger.LogDebug("Deleted orphan thread blob folder for {ThreadId}", m.ThreadId);
+    }
 }

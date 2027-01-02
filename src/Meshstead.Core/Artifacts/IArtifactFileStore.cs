@@ -25,4 +25,11 @@ public interface IArtifactFileStore
 
     /// <summary>Removes every file of a chat, for when the chat is deleted. Quiet when there are none.</summary>
     Task DeleteThreadAsync(Guid threadId);
+
+    /// <summary>
+    /// Lists candidate thread ids whose backing folder/prefix is older than <paramref name="olderThan"/>,
+    /// so <c>SweepOrphanedDraftAttachmentsHandler</c> can remove blob folders left by rolled-back branch commits.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ListOrphanCandidateThreadsAsync(DateTimeOffset olderThan, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<Guid>>([]);
 }

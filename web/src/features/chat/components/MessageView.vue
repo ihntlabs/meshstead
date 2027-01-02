@@ -12,8 +12,10 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { attachmentUrl } from '../api'
 import { useMessageTts } from '../composables/useMessageTts'
 import { isJumboEmojiOnly } from '../lib/emojiData'
-import type { ChatMessage, Checkpoint, MessageAttachment, PresenceStatus } from '../types'
+import type { ChatMessage, Checkpoint, MessageAttachment, PresenceStatus, Thread, ThreadBranchLink } from '../types'
 import ImageViewer from './ImageViewer.vue'
+import MessageAttemptBar from './MessageAttemptBar.vue'
+import MessageBranchLinks from './MessageBranchLinks.vue'
 import MessageEditForm from './MessageEditForm.vue'
 import MessageReactionBar from './MessageReactionBar.vue'
 import MessageReactions from './MessageReactions.vue'
@@ -24,30 +26,37 @@ import WorkspaceUndo from './WorkspaceUndo.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; canEscalate?: boolean; escalationLabel?: string | null; escalating?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
-const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string]; escalate: [turnId: string] }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; canEscalate?: boolean; escalationLabel?: string | null; escalating?: boolean; canRegenerate?: boolean; regenerateBranches?: boolean; regenerating?: boolean; canBranch?: boolean; branching?: boolean; canResend?: boolean; willBranchOnResend?: boolean; selectedAttemptId?: string | null; branches?: ThreadBranchLink[]; threads?: Thread[]; focused?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
+const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; resend: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string]; escalate: [turnId: string]; regenerate: [turnId: string]; branch: [messageId: string]; selectAttempt: [slotKey: string, messageId: string]; selectThread: [threadId: string] }>()
 
 const router = inject(routerKey, null)
+const attempts = computed(() => props.message.attempts ?? [])
+const slotKey = computed(() => `${props.message.inReplyTo ?? props.message.messageId}:${props.message.authorId}`)
+const active = computed(() => {
+  const list = attempts.value
+  const hit = list.length > 1 && props.selectedAttemptId ? list.find((a) => a.messageId === props.selectedAttemptId) : undefined
+  const a = list.length > 1 ? (hit ?? list[list.length - 1]) : null
+  if (!a) return props.message
+  return { ...props.message, messageId: a.messageId, turnId: a.turnId, text: a.text, at: a.at, fallback: a.fallback ?? null, routingNote: a.routingNote ?? null, attachments: a.attachments ?? null, reactions: a.reactions ?? null, superseded: a.superseded ?? false }
+})
 
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = shallowRef<ReadonlySet<string>>(new Set())
-const hasText = computed(() => props.message.text.trim().length > 0)
-const attachments = computed(() => props.message.attachments ?? [])
-const isJumboEmoji = computed(() => !attachments.value.length && isJumboEmojiOnly(props.message.text))
-const html = computed(() =>
-  renderMarkdown(props.message.text, loadedImages.value, props.mentionNames, props.message.authorKind === 'Person', { codeCopy: true }),
-)
+const hasText = computed(() => active.value.text.trim().length > 0)
+const attachments = computed(() => active.value.attachments ?? [])
+const isJumboEmoji = computed(() => !attachments.value.length && isJumboEmojiOnly(active.value.text))
+const html = computed(() => renderMarkdown(active.value.text, loadedImages.value, props.mentionNames, active.value.authorKind === 'Person', { codeCopy: true }))
 
 const editing = ref(false)
-function startEdit() {
-  editing.value = true
-}
-function cancelEdit() {
-  editing.value = false
-}
+const startEdit = () => { editing.value = true }
+const cancelEdit = () => { editing.value = false }
 function saveEdit(trimmed: string) {
   editing.value = false
   if (trimmed !== props.message.text) emit('edit', props.message.messageId, trimmed)
+}
+function resendEdit(trimmed: string) {
+  editing.value = false
+  emit('resend', props.message.messageId, trimmed)
 }
 
 const viewing = ref<{ src: string; alt: string; title?: string; label?: string; downloadUrl?: string } | null>(null)
@@ -131,12 +140,12 @@ const isAgent = computed(() => props.message.authorKind === 'Agent')
 const isJob = computed(() => props.message.authorKind === 'Job')
 const isSystemPost = computed(() => props.message.authorKind === 'Job' || props.message.authorKind === 'Process' || props.message.authorKind === 'Subagent')
 /** The time alone: the day is on the line above the run (see groupTimeline). */
-const when = computed(() => clockTime(props.message.at))
+const when = computed(() => clockTime(active.value.at))
 
 const canListen = computed(() => isAgent.value && hasText.value && !!props.ttsEnabled)
 const { loading: ttsLoading, playing: ttsPlaying, toggleListen } = useMessageTts(
-  () => props.message.text,
-  () => props.message.authorId,
+  () => active.value.text,
+  () => active.value.authorId,
 )
 
 const reactionMenuOpen = ref(false)
@@ -160,7 +169,7 @@ onLongPress(
 </script>
 
 <template>
-  <article :class="cn('group/message flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`" :data-grouped="grouped ? '' : undefined" :data-message-id="message.messageId">
+  <article :class="cn('group/message flex gap-2.5', mine && 'flex-row-reverse', focused && 'rounded-2xl ring-2 ring-primary/50 transition-shadow')" :aria-label="`${active.authorName} said`" :data-grouped="grouped ? '' : undefined" :data-message-id="active.messageId">
     <template v-if="!mine">
       <SpeakerAvatar v-if="!grouped && !isSystemPost" :name="message.authorName" :agent="isAgent" :presence="!isAgent ? authorPresence : undefined" class="mt-0.5 max-sm:hidden" />
       <!-- A run keeps its column: later messages line up under the first one's bubble. -->
@@ -180,10 +189,10 @@ onLongPress(
           </span>
         </template>
         <span v-else class="sr-only">{{ message.authorName }}</span>
-        <time class="text-xs text-muted-foreground tabular-nums" :datetime="message.at">{{ when }}</time>
+        <time class="text-xs text-muted-foreground tabular-nums" :datetime="active.at">{{ when }}</time>
         <span v-if="message.editedAt" class="text-[11px] text-muted-foreground" data-edited>(edited)</span>
       </header>
-      <time v-else class="sr-only" :datetime="message.at">{{ when }}</time>
+      <time v-else class="sr-only" :datetime="active.at">{{ when }}</time>
       <div v-if="attachments.length" data-message-attachments :class="cn('flex flex-col gap-2', mine ? 'items-end' : 'items-start')">
         <template v-for="att in attachments" :key="att.attachmentId">
           <Button
@@ -226,21 +235,8 @@ onLongPress(
         </template>
       </div>
       <!-- Sanitized: markdown-it with html:false, then DOMPurify. -->
-      <MessageEditForm
-        v-if="editing"
-        :initial-text="message.text"
-        @save="saveEdit"
-        @cancel="cancelEdit"
-      />
-      <div
-        v-else-if="isJumboEmoji"
-        ref="bubbleEl"
-        data-jumbo-emoji
-        class="px-1 py-0.5 text-4xl leading-snug tracking-wide"
-        :title="grouped ? when : undefined"
-      >
-        {{ message.text.trim() }}
-      </div>
+      <MessageEditForm v-if="editing" :initial-text="message.text" :can-resend="canResend" :will-branch-on-resend="willBranchOnResend" @save="saveEdit" @resend="resendEdit" @cancel="cancelEdit" />
+      <div v-else-if="isJumboEmoji" ref="bubbleEl" data-jumbo-emoji class="px-1 py-0.5 text-4xl leading-snug tracking-wide" :title="grouped ? when : undefined">{{ active.text.trim() }}</div>
       <div
         v-else-if="hasText || !attachments.length"
         ref="bubbleEl"
@@ -256,19 +252,13 @@ onLongPress(
         v-html="html"
       />
       <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
-      <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
-      <p v-if="message.routingNote" data-routing-note class="px-1 text-xs text-muted-foreground">{{ message.routingNote }}</p>
+      <p v-if="active.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ active.fallback }}</p>
+      <p v-if="active.routingNote" data-routing-note class="px-1 text-xs text-muted-foreground">{{ active.routingNote }}</p>
       <WorkspaceUndo v-if="checkpoint" :checkpoint="checkpoint" inline />
-      <MessageReactions
-        :reactions="message.reactions"
-        :my-person-id="myPersonId"
-        :can-react="canReact"
-        :mine="mine"
-        @toggle="(emoji) => emit('toggleReaction', message.messageId, emoji)"
-        @open-picker="openReactionPicker"
-      />
+      <MessageAttemptBar v-if="attempts.length > 1 || active.superseded" :attempts="attempts" :active-message-id="active.messageId" :superseded="Boolean(active.superseded)" @select="(id) => emit('selectAttempt', slotKey, id)" />
+      <MessageReactions :reactions="active.reactions" :my-person-id="myPersonId" :can-react="canReact" :mine="mine" @toggle="(emoji) => emit('toggleReaction', active.messageId, emoji)" @open-picker="openReactionPicker" />
       <MessageReactionBar
-        v-if="!editing && (hasText || canReact || canEdit || canDelete || canShare || canListen || canEscalate)"
+        v-if="!editing && (hasText || canReact || canEdit || canDelete || canShare || canListen || canEscalate || canRegenerate || canBranch)"
         v-model:menu-open="reactionMenuOpen"
         v-model:picker-open="reactionPickerOpen"
         :mine="mine"
@@ -280,16 +270,24 @@ onLongPress(
         :can-escalate="canEscalate"
         :escalation-label="escalationLabel"
         :escalating="escalating"
+        :can-regenerate="canRegenerate"
+        :regenerate-branches="regenerateBranches"
+        :regenerating="regenerating"
+        :can-branch="canBranch"
+        :branching="branching"
         :tts-loading="ttsLoading"
         :tts-playing="ttsPlaying"
-        :copy-text="message.text"
-        @toggle-reaction="(emoji) => emit('toggleReaction', message.messageId, emoji)"
+        :copy-text="active.text"
+        @toggle-reaction="(emoji) => emit('toggleReaction', active.messageId, emoji)"
         @start-edit="startEdit"
-        @delete="emit('delete', message.messageId)"
-        @share="emit('share', message.messageId)"
+        @delete="emit('delete', active.messageId)"
+        @share="emit('share', active.messageId)"
         @toggle-listen="toggleListen"
-        @escalate="message.turnId && emit('escalate', message.turnId)"
+        @escalate="active.turnId && emit('escalate', active.turnId)"
+        @regenerate="active.turnId && emit('regenerate', active.turnId)"
+        @branch="emit('branch', active.messageId)"
       />
+      <MessageBranchLinks v-if="branches?.length" :branches="branches" :threads="threads" @select-thread="(id) => emit('selectThread', id)" />
       <ImageViewer
         v-if="viewing"
         v-model:open="viewerOpen"

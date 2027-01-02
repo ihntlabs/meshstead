@@ -30,7 +30,7 @@ public static class RetryTurnEndpoint
     // returns ProblemDetails matching LoadAsync while success returns 202.
     [WolverinePost("/api/threads/{threadId}/turns/{turnId}/retry")]
     public static async Task<(IResult, OutgoingMessages)> Post(Guid threadId, Guid turnId, [NotBody] Person caller,
-        IDocumentSession session, IOrgSnapshotSource snapshots, CancellationToken ct)
+        IDocumentSession session, IOrgSnapshotSource snapshots, TimeProvider clock, CancellationToken ct)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } thread || thread.OrgId != caller.OrgId)
@@ -92,6 +92,8 @@ public static class RetryTurnEndpoint
         if (await session.LoadAsync<TurnRecord>(retryTurnId.Value, ct) is not null)
             return (TypedResults.Accepted($"/api/threads/{threadId}", new RetryTurnAccepted(retryTurnId.Value)), []);
 
+        if (!thread.SupersededTurns.Contains(failedTurn.Id))
+            stream.AppendOne(new TurnSuperseded(failedTurn.Id, threadId, currentRoom.Id, currentRoom.OrgId, caller.Id, clock.GetUtcNow(), SupersedeKind.Regenerate));
         // Apply(TurnQueued) updates LastQueued[agent], which may supersede a pending Optional turn for that agent.
         stream.AppendOne(new TurnQueued(retryTurnId.Value, failedTurn.Agent, failedTurn.TriggerMessageId, TurnMode.Required));
         return (TypedResults.Accepted($"/api/threads/{threadId}", new RetryTurnAccepted(retryTurnId.Value)),
