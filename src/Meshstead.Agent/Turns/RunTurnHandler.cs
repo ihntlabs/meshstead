@@ -67,13 +67,13 @@ public static class RunTurnHandler
             if (room is { Archived: true } or { Gone: true })
             {
                 logger.LogInformation("Turn for message {MessageId} skipped: its room is archived or gone.", cmd.TriggerMessageId);
-                await LeaveTheLineAsync(cmd, writer, ct);
+                await LeaveTheLineAsync(cmd, writer, ct, clearPending: trigger is not { AuthorKind: AuthorKind.Job });
                 return [];
             }
             if (trigger is null || room is null || trigger.ThreadId != cmd.ThreadId || !AgentId.TryParse(cmd.Agent, out var agentId))
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: trigger, room or agent missing.", cmd.TriggerMessageId);
-                await LeaveTheLineAsync(cmd, writer, ct);
+                await LeaveTheLineAsync(cmd, writer, ct, clearPending: trigger is not { AuthorKind: AuthorKind.Job });
                 return [];
             }
 
@@ -81,7 +81,7 @@ public static class RunTurnHandler
             if (!AgentRules.CanRun(agent, room.OrgId))
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: agent {Agent} not found or archived.", cmd.TriggerMessageId, cmd.Agent);
-                await LeaveTheLineAsync(cmd, writer, ct);
+                await LeaveTheLineAsync(cmd, writer, ct, clearPending: trigger is not { AuthorKind: AuthorKind.Job });
                 return [];
             }
 
@@ -93,7 +93,7 @@ public static class RunTurnHandler
             catch (InvalidOperationException e)
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: {Reason}", cmd.TriggerMessageId, e.Message);
-                await LeaveTheLineAsync(cmd, writer, ct);
+                await LeaveTheLineAsync(cmd, writer, ct, clearPending: trigger is not { AuthorKind: AuthorKind.Job });
                 return [];
             }
 
@@ -149,16 +149,18 @@ public static class RunTurnHandler
 
     /// <summary>
     /// A turn that can't run (its trigger, room or agent is gone, or the speaker or agent left the room) must
-    /// not stay in the thread's waiting line: at its head it would take every hand-off and hold up the turns
-    /// behind it. If it is waiting, it is skipped as "cannot-run", and that write hands the thread on. A turn
-    /// that never waited writes nothing, as before.
+    /// not stay in the thread's waiting line or (for non-job turns) pending turns: at the line's head it would
+    /// hold up the turns behind it, and in <see cref="ConversationThread.PendingTurns"/> it would keep
+    /// <see cref="ConversationThread.HasInFlightTurn"/> true. Unstarted, non-waiting job turns leave their
+    /// record <see cref="TurnStatus.Queued"/> so <c>JobRuns</c> reports them as not started.
     /// </summary>
-    private static async Task LeaveTheLineAsync(RunTurn cmd, TurnWriter writer, CancellationToken ct)
+    private static async Task LeaveTheLineAsync(RunTurn cmd, TurnWriter writer, CancellationToken ct, bool clearPending)
     {
         var turn = cmd.TurnId ?? TurnIds.ForTrigger(cmd.TriggerMessageId, cmd.Agent).Value;
         await writer.WriteAsync(cmd.ThreadId, turn, r => r is null || r.Status == TurnStatus.Queued, w =>
         {
-            if (w.Stream.Aggregate?.Waiting.Any(q => q.TurnId == turn) == true)
+            if (w.Stream.Aggregate?.Waiting.Any(q => q.TurnId == turn) == true
+                || (clearPending && w.Stream.Aggregate?.PendingTurns.ContainsKey(turn) == true))
                 w.Stream.AppendOne(new TurnSkipped(turn, cmd.Agent, cmd.TriggerMessageId, "cannot-run"));
             return ValueTask.CompletedTask;
         }, ct);

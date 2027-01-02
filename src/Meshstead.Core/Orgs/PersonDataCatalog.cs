@@ -85,6 +85,7 @@ public static class PersonDataCatalog
     [
         // ---- EraseOwned: Auth, sessions & tokens ----
         new(typeof(UserSession), PersonDataDisposition.EraseOwned, false, "PersonId"),
+        new(typeof(UserTotp), PersonDataDisposition.EraseOwned, false, "Id == personId, PersonId"),
         new(typeof(ExternalLoginLink), PersonDataDisposition.EraseOwned, false, "PersonId (OIDC issuer and subject)"),
         new(typeof(Invite), PersonDataDisposition.EraseOwned, false, "PersonId"),
         new(typeof(EmailVerificationToken), PersonDataDisposition.EraseOwned, false, "PersonId"),
@@ -121,6 +122,7 @@ public static class PersonDataCatalog
         new(typeof(ThreadNotificationPref), PersonDataDisposition.EraseOwned, true, "PersonId"),
         new("SkillDigestRead", PersonDataDisposition.EraseOwned, false, "PersonId"),
         new(typeof(JobInboxState), PersonDataDisposition.EraseOwned, false, "Id == personId"),
+        new(typeof(PersonChatOrganization), PersonDataDisposition.EraseOwned, true, "Id == personId"),
 
         // ---- EraseOwned: Jobs & standing approvals ----
         new(typeof(Job), PersonDataDisposition.EraseOwned, true, "Owner == personId"),
@@ -170,7 +172,7 @@ public static class PersonDataCatalog
         new(typeof(AgentAudit), PersonDataDisposition.KeepAuditOrUsage, false, "Actor (opaque Guid audit trail)"),
         new("DestinationAudit", PersonDataDisposition.KeepAuditOrUsage, false, "Actor (opaque Guid audit trail)"),
         new(typeof(ProviderCallRecord), PersonDataDisposition.KeepAuditOrUsage, false, "PersonId retained for org cost totals; resolves to Deleted user"),
-        new(typeof(BackgroundProviderCallRecord), PersonDataDisposition.KeepAuditOrUsage, false, "Org-level background usage totals"),
+        new(typeof(BackgroundProviderCallRecord), PersonDataDisposition.KeepAuditOrUsage, false, "PersonId (when attributed) retained for org cost totals; resolves to Deleted user"),
         new(typeof(ProviderCallDailyRollup), PersonDataDisposition.KeepAuditOrUsage, false, "PersonId retained in daily org cost rollups; resolves to Deleted user"),
         new(typeof(RoomDeletion), PersonDataDisposition.KeepAuditOrUsage, false, "RequestedBy (opaque Guid)"),
         new(typeof(ThreadDeletion), PersonDataDisposition.KeepAuditOrUsage, false, "RequestedBy (opaque Guid)"),

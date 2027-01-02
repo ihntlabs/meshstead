@@ -3,6 +3,7 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Artifacts;
 using Meshstead.ImageGen;
+using Meshstead.Orgs;
 using Meshstead.Secrets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -112,6 +113,18 @@ public sealed class GenerateImageTool(
         var model = string.IsNullOrWhiteSpace(setting.Model)
             ? ImageGenSetting.DefaultModelFor(setting.Kind)
             : setting.Model.Trim();
+        var spendCaps = services.GetService<ISpendCapEnforcer>() ?? NoSpendCapEnforcer.Instance;
+        var providerName = setting.Kind == ImageGenSetting.Provider
+            ? (setting.ProviderName ?? setting.Kind)
+            : setting.Kind;
+        var personId = ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : (Guid?)null;
+        var capVerdict = await spendCaps.CheckAsync(
+            ctx.Org.Value, personId, providerName, model, ct,
+            providerKind: setting.Kind,
+            providerBaseUrl: access.BaseUrl);
+        if (capVerdict.Blocked)
+            return ToolResult.Fail(capVerdict.UserMessage!, room);
+
         var size = requestedSize is not null && ImageGenSetting.SupportedSizes.Contains(requestedSize)
             ? requestedSize
             : (ImageGenSetting.SupportedSizes.Contains(setting.DefaultSize) ? setting.DefaultSize : ImageGenSetting.DefaultSizeValue);

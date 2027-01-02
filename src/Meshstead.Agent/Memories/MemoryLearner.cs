@@ -32,7 +32,8 @@ public sealed class MemoryLearner(
     TimeProvider clock,
     ProviderSkips skips,
     ILogger<MemoryLearner> logger,
-    IDecisionClassifier? decisionClassifier = null)
+    IDecisionClassifier? decisionClassifier = null,
+    ISpendCapEnforcer? spendCaps = null)
 {
     public const int MaxBatch = 200;
     public const int MaxShownMemories = 60;
@@ -44,7 +45,23 @@ public sealed class MemoryLearner(
     {
         // The first entry of the agent's chain not being passed over: its model sizes the prompt, makes the call and is the one the usage names.
         // A failed run keeps its cursor and runs again later, so it never moves inside its run; the next run picks the backup.
-        var agent = found.Agent.On(ProviderChain.Pick(found.Agent, 0, skips).Entry);
+        var picked = ProviderChain.Pick(found.Agent, 0, skips).Entry;
+        if (spendCaps is not null)
+        {
+            var chain = found.Agent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+            var (allowedEntry, capVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                found.Room.OrgId, null, chain, startIndex: picked, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+            if (allowedEntry is null && capVerdict.Blocked)
+            {
+                logger.LogInformation("Memory learning paused for thread {ThreadId} by {Agent}: org spend cap active ({Scope}).",
+                    claim.ThreadId, claim.Agent, capVerdict.Scope);
+                await FinishFailedAsync(claim.Id, claim.Attempt, MemoryLearning.Stopped);
+                return false;
+            }
+            if (allowedEntry is { } allowedIdx)
+                picked = allowedIdx;
+        }
+        var agent = found.Agent.On(picked);
         var hasMore = false;
         IReadOnlyList<MessageRecord> batch;
         IReadOnlyList<string> heldBefore;

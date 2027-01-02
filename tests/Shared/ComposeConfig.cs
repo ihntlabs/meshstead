@@ -54,6 +54,8 @@ internal static class ComposeConfig
         // The files are named with -f; a COMPOSE_FILE of the person running the tests must not add to them.
         start.Environment.Remove("COMPOSE_FILE");
         start.Environment.Remove("COMPOSE_PROJECT_NAME");
+        start.Environment.Remove("MESHSTEAD_BACKUP_DAYS");
+        start.Environment.Remove("MESHSTEAD_BACKUP_OFFBOX");
         try
         {
             using var process = Process.Start(start)!;

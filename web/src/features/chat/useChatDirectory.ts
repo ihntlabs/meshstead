@@ -5,6 +5,7 @@ import { toast } from 'vue-sonner'
 import * as chatApi from './api'
 import type {
   AgentSummary,
+  ChatFolder,
   Listening,
   ListeningChangedEvent,
   MessageAlertEvent,
@@ -17,12 +18,33 @@ import type {
   Thread,
 } from './types'
 
+export function compareRoomsByActivity(a: Room, b: Room): number {
+  const ta = a.lastActivityAt ? Date.parse(a.lastActivityAt) : Number.NaN
+  const tb = b.lastActivityAt ? Date.parse(b.lastActivityAt) : Number.NaN
+  const aValid = !Number.isNaN(ta)
+  const bValid = !Number.isNaN(tb)
+  if (aValid && bValid && ta !== tb) return tb - ta
+  if (aValid !== bValid) return aValid ? -1 : 1
+  return (a.name || '').localeCompare(b.name || '')
+}
+
+export function compareThreadsByActivity(a: Thread, b: Thread): number {
+  const ta = Date.parse(a.lastMessageAt ?? a.startedAt) || 0
+  const tb = Date.parse(b.lastMessageAt ?? b.startedAt) || 0
+  return tb - ta
+}
+
+export function sortThreads(list: Thread[]): Thread[] {
+  return list.toSorted(compareThreadsByActivity)
+}
+
 /**
  * Rooms, people, agents, presence, and the open room's thread list.
  * Separated from active-thread message/streaming state in `store.ts`.
  */
 export const useChatDirectory = defineStore('chatDirectory', () => {
   const rooms = shallowRef<Room[]>([])
+  const folders = shallowRef<ChatFolder[]>([])
   const people = shallowRef<PersonSummary[]>([])
   const presence = shallowRef<Record<string, Exclude<PresenceStatus, 'offline'>>>({})
   const agents = shallowRef<AgentSummary[]>([])
@@ -42,8 +64,12 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
 
   /** Counts directory reads (and a read that sets the rooms some other way), so a reply that is no longer the latest is thrown away. */
   let directorySeq = 0
+  /** Counts folder reads and mutations, so a stale listChatFolders reply cannot overwrite a newer mutation or reset. */
+  let foldersSeq = 0
   /** Counts thread-list reads and mutations, so a delayed listThreads reply cannot overwrite a newer off-record toggle or refresh. */
   let threadsSeq = 0
+  /** Incremented only on resetDirectory() so in-flight mutations from a previous person never pollute a new session while concurrent same-person mutations both apply. */
+  let resetEpoch = 0
 
   let onDepartHook: (() => Promise<void>) | null = null
   function registerDepartHook(hook: () => Promise<void>) {
@@ -51,23 +77,15 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   const currentRoom = computed(() => rooms.value.find((r) => r.id === currentRoomId.value) ?? null)
+  const sortedFolders = computed(() =>
+    folders.value.toSorted(
+      (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id),
+    ),
+  )
 
-  function compareRoomsByActivity(a: Room, b: Room): number {
-    const ta = a.lastActivityAt ? Date.parse(a.lastActivityAt) : Number.NaN
-    const tb = b.lastActivityAt ? Date.parse(b.lastActivityAt) : Number.NaN
-    const aValid = !Number.isNaN(ta)
-    const bValid = !Number.isNaN(tb)
-    if (aValid && bValid && ta !== tb) return tb - ta
-    if (aValid !== bValid) return aValid ? -1 : 1
-    return (a.name || '').localeCompare(b.name || '')
-  }
-
-  function sortThreads(list: Thread[]): Thread[] {
-    return list.toSorted((a, b) => {
-      const ta = Date.parse(a.lastMessageAt ?? a.startedAt) || 0
-      const tb = Date.parse(b.lastMessageAt ?? b.startedAt) || 0
-      return tb - ta
-    })
+  function setFolders(next: ChatFolder[]) {
+    foldersSeq++
+    folders.value = next.map((f) => ({ id: f.id, name: f.name }))
   }
 
   /** The shared rooms, split by whether they are archived: the room list shows one side, the archive the other. */
@@ -226,6 +244,14 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     // A newer read has started (or the rooms were set by a newer answer): this one is stale, and not even its lists are used.
     if (seq !== directorySeq) return
     ;[rooms.value, people.value, agents.value] = [r, p, a]
+    const byId = new Map<string, ChatFolder>(folders.value.map((f) => [f.id, f]))
+    for (const room of r) {
+      if (room.folderId && room.folderName) {
+        byId.set(room.folderId, { id: room.folderId, name: room.folderName })
+      }
+    }
+    foldersSeq++
+    folders.value = [...byId.values()]
     // Only an answer that came back says the open room is gone (a failed read throws above and leaves everything as it was).
     // An archived room is still listed, so it stays. Whoever left or deleted it themselves has their own toast; anyone else
     // was taken out of it, or it was deleted, and is told once.
@@ -254,9 +280,8 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     rememberListening(list)
   }
 
-  /** Re-reads the open room's chats (and who is listening in each). False when the read failed; nothing changes then. */
-  async function refreshListening(): Promise<boolean> {
-    const roomId = currentRoomId.value
+  /** Re-reads the room's threads (and who is listening in each) under a sequence guard. False when the read failed. */
+  async function refreshThreads(roomId = currentRoomId.value): Promise<boolean> {
     if (!roomId) return true
     const seq = ++threadsSeq
     try {
@@ -270,6 +295,11 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
       // Best-effort; the next push or reload corrects it.
       return false
     }
+  }
+
+  /** Re-reads the open room's chats (and who is listening in each). False when the read failed; nothing changes then. */
+  function refreshListening(): Promise<boolean> {
+    return refreshThreads(currentRoomId.value)
   }
 
   async function openPrivateRoom(agentId: string) {
@@ -340,12 +370,94 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     }
   }
 
-  function resetDirectory() {
+  async function loadFolders() {
+    const seq = ++foldersSeq
+    const list = await chatApi.listChatFolders()
+    if (seq !== foldersSeq) return
+    folders.value = list.map((f) => ({ id: f.id, name: f.name }))
+  }
+
+  async function createFolder(name: string): Promise<ChatFolder> {
+    const epoch = resetEpoch
+    const res = await chatApi.createChatFolder(name)
+    const created: ChatFolder = { id: res.id, name: res.name }
+    if (epoch !== resetEpoch) return created
     directorySeq++
+    foldersSeq++
+    folders.value = [...folders.value.filter((f) => f.id !== created.id), created]
+    return created
+  }
+
+  async function renameFolder(folderId: string, name: string): Promise<ChatFolder> {
+    const epoch = resetEpoch
+    const res = await chatApi.renameChatFolder(folderId, name)
+    const updated: ChatFolder = { id: res.id, name: res.name }
+    if (epoch !== resetEpoch) return updated
+    directorySeq++
+    foldersSeq++
+    const exists = folders.value.some((f) => f.id === updated.id)
+    folders.value = exists
+      ? folders.value.map((f) => (f.id === updated.id ? updated : f))
+      : [...folders.value, updated]
+    rooms.value = rooms.value.map((r) =>
+      r.folderId === folderId ? { ...r, folderName: updated.name } : r,
+    )
+    return updated
+  }
+
+  async function deleteFolder(folderId: string): Promise<void> {
+    const epoch = resetEpoch
+    await chatApi.deleteChatFolder(folderId)
+    if (epoch !== resetEpoch) return
+    directorySeq++
+    foldersSeq++
+    folders.value = folders.value.filter((f) => f.id !== folderId)
+    rooms.value = rooms.value.map((r) =>
+      r.folderId === folderId ? { ...r, folderId: null, folderName: null } : r,
+    )
+  }
+
+  async function setRoomPinned(roomId: string, pinned: boolean): Promise<void> {
+    const epoch = resetEpoch
+    if (pinned) await chatApi.pinRoom(roomId)
+    else await chatApi.unpinRoom(roomId)
+    if (epoch !== resetEpoch) return
+    directorySeq++
+    rooms.value = rooms.value
+      .map((r) => (r.id === roomId ? { ...r, pinnedAt: pinned ? (r.pinnedAt ?? new Date().toISOString()) : null } : r))
+      .toSorted(compareRoomsByActivity)
+  }
+
+  async function assignRoomFolder(roomId: string, folderId: string | null): Promise<void> {
+    const epoch = resetEpoch
+    if (folderId) await chatApi.setRoomFolder(roomId, folderId)
+    else await chatApi.clearRoomFolder(roomId)
+    if (epoch !== resetEpoch) return
+    directorySeq++
+    const folderName = folderId ? (folders.value.find((f) => f.id === folderId)?.name ?? null) : null
+    rooms.value = rooms.value.map((r) => (r.id === roomId ? { ...r, folderId, folderName } : r))
+  }
+
+  async function setThreadPinned(threadId: string, pinned: boolean): Promise<void> {
+    const epoch = resetEpoch
+    if (pinned) await chatApi.pinThread(threadId)
+    else await chatApi.unpinThread(threadId)
+    if (epoch !== resetEpoch) return
+    threadsSeq++
+    threads.value = threads.value.map((t) =>
+      t.id === threadId ? { ...t, pinnedAt: pinned ? (t.pinnedAt ?? new Date().toISOString()) : null } : t,
+    )
+  }
+
+  function resetDirectory() {
+    resetEpoch++
+    directorySeq++
+    foldersSeq++
     threadsSeq++
     selfDeleting.clear()
     departed.value = null
     rooms.value = []
+    folders.value = []
     people.value = []
     presence.value = {}
     agents.value = []
@@ -356,6 +468,8 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
 
   return {
     rooms,
+    folders,
+    sortedFolders,
     people,
     presence,
     agents,
@@ -393,12 +507,21 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     loadDirectory,
     readDirectory,
     openRoom,
+    refreshThreads,
     refreshListening,
     openPrivateRoom,
     openDirectRoom,
     ensureMainThread,
     startThread,
     handleMessageAlert,
+    setFolders,
+    loadFolders,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    setRoomPinned,
+    assignRoomFolder,
+    setThreadPinned,
     resetDirectory,
   }
 })

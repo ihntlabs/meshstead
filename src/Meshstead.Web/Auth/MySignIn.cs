@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using Marten;
+using Marten.Patching;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -28,6 +29,9 @@ public sealed record AddPassword(string Name, string Password);
 /// </summary>
 public static class SignIns
 {
+    /// <summary>Authentication methods reference value for password + TOTP sign-in sessions.</summary>
+    public const string PasswordTotpAmr = "pwd+totp";
+
     /// <summary>The cookie's property holding when the person last proved who they are: ISO 8601 UTC, from <see cref="TimeProvider"/>.</summary>
     public const string SignedInAtItem = "meshstead.signed-in-at";
 
@@ -103,7 +107,7 @@ public static class SignIns
 
         if (await users.CheckPasswordAsync(login, password))
         {
-            await users.ResetAccessFailedCountAsync(login);
+            await ResetFailuresAsync(db, login);
             return true;
         }
 
@@ -130,6 +134,46 @@ public static class SignIns
             .SetProperty(u => u.AccessFailedCount, u => u.AccessFailedCount + 1 >= max ? 0 : u.AccessFailedCount + 1)
             .SetProperty(u => u.ConcurrencyStamp, stamp));
     }
+
+    public static Task ResetFailuresAsync(IdentityDb db, Guid userId)
+    {
+        var stamp = Guid.NewGuid().ToString();
+        return db.Users
+            .Where(u => u.Id == userId && (u.AccessFailedCount != 0 || u.LockoutEnd != null))
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(u => u.AccessFailedCount, 0)
+                .SetProperty(u => u.LockoutEnd, (DateTimeOffset?)null)
+                .SetProperty(u => u.ConcurrencyStamp, stamp));
+    }
+
+    internal static async Task ResetFailuresAsync(IdentityDb db, MeshsteadUser login)
+    {
+        var stamp = Guid.NewGuid().ToString();
+        var updated = await db.Users
+            .Where(u => u.Id == login.Id && (u.AccessFailedCount != 0 || u.LockoutEnd != null))
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(u => u.AccessFailedCount, 0)
+                .SetProperty(u => u.LockoutEnd, (DateTimeOffset?)null)
+                .SetProperty(u => u.ConcurrencyStamp, stamp));
+        if (updated > 0)
+        {
+            var entry = db.Entry(login);
+            if (entry.State != EntityState.Detached)
+            {
+                entry.Property(u => u.AccessFailedCount).OriginalValue = 0;
+                entry.Property(u => u.LockoutEnd).OriginalValue = null;
+                entry.Property(u => u.ConcurrencyStamp).OriginalValue = stamp;
+            }
+            login.AccessFailedCount = 0;
+            login.LockoutEnd = null;
+            login.ConcurrencyStamp = stamp;
+        }
+    }
+
+    public static Task<bool> IsLockedOutNowAsync(IdentityDb db, Guid userId) =>
+        Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.AnyAsync(
+            db.Users,
+            u => u.Id == userId && u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd > DateTimeOffset.UtcNow);
 
     /// <summary>
     /// The one credential write (Global Constraints): the name, the new password's hash when there is one, a new security stamp and a
@@ -275,6 +319,8 @@ public static class SignIns
                 revokedCount = await Marten.QueryableExtensions.CountAsync(
                     s.Query<UserSession>(), x => x.PersonId == login.PersonId && x.Id != sid, ct);
                 s.DeleteWhere<UserSession>(x => x.PersonId == login.PersonId && x.Id != sid);
+                s.Patch<UserSession>(x => x.Id == sid && x.PersonId == login.PersonId)
+                    .Set(x => x.SignInMethod, amr);
             }
             else
             {
@@ -384,8 +430,10 @@ public static class ChangePasswordEndpoint
         if (await SignIns.WriteAsync(users, login, name, cmd.NewPassword) is { } failed)
             return (failed, []);
 
+        var currentAmr = context.User.FindFirstValue("amr");
+        var nextAmr = currentAmr == SignIns.PasswordTotpAmr ? SignIns.PasswordTotpAmr : "pwd";
         await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
-            keepTime: false, overrideAmr: "pwd", ct: ct);
+            keepTime: false, overrideAmr: nextAmr, ct: ct);
         return (Results.NoContent(), [new NotifySecurityEvent(caller.OrgId, caller.Id, SecurityAlertKind.PasswordSet)]);
     }
 }
@@ -424,8 +472,10 @@ public static class RenameSignInEndpoint
         if (await SignIns.WriteAsync(users, login, name, newPassword: null) is { } failed)
             return failed;
 
+        var currentAmr = context.User.FindFirstValue("amr");
+        var nextAmr = currentAmr == SignIns.PasswordTotpAmr ? SignIns.PasswordTotpAmr : "pwd";
         await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
-            keepTime: false, overrideAmr: "pwd", ct: ct);
+            keepTime: false, overrideAmr: nextAmr, ct: ct);
         return Results.NoContent();
     }
 }

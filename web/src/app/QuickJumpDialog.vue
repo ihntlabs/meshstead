@@ -93,6 +93,7 @@ const settingsDestinations: JumpItem[] = [
   { id: 'settings:account:profile', group: 'Settings', label: 'Profile', subtitle: 'Account & Security', keywords: 'account profile name', to: '/settings/account?tab=profile' },
   { id: 'settings:account:sign-in', group: 'Settings', label: 'Sign-in', subtitle: 'Account & Security', keywords: 'password passkey auth', to: '/settings/account?tab=sign-in' },
   { id: 'settings:account:notifications', group: 'Settings', label: 'Notifications', subtitle: 'Account & Security', keywords: 'push alerts devices', to: '/settings/account?tab=notifications' },
+  { id: 'settings:account:usage', group: 'Settings', label: 'Personal usage', subtitle: 'Account & Security', keywords: 'usage spend tokens cost budget cap monthly personal', to: '/settings/account?tab=usage' },
 
   // Connected Accounts
   { id: 'settings:integrations:connections', group: 'Settings', label: 'Connections', subtitle: 'Connected Accounts', keywords: 'oauth git github', to: '/settings/integrations?tab=connections' },
@@ -164,8 +165,8 @@ const allItems = computed<JumpItem[]>(() => {
     id: `room:${r.id}`,
     group: 'Rooms',
     label: r.name || 'Room',
-    subtitle: r.kind === 'Shared' ? 'Room' : r.kind === 'Private' ? 'Agent' : 'Direct message',
-    keywords: `${r.kind} room`,
+    subtitle: [r.kind === 'Shared' ? 'Room' : r.kind === 'Private' ? 'Agent' : 'Direct message', r.folderName].filter(Boolean).join(' · '),
+    keywords: `${r.kind} room ${r.folderName ?? ''} ${r.pinnedAt ? 'pinned' : ''}`.trim(),
     run: () => goTo(`/rooms/${encodeURIComponent(r.id)}`),
   }))
 

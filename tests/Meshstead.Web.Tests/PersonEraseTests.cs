@@ -589,6 +589,15 @@ public class PersonEraseTests(MeshsteadFixture f) : IAsyncLifetime
                 OrgId = orgId,
                 UpdatedAt = now,
             });
+            session.Store(new PersonChatOrganization
+            {
+                Id = target,
+                PersonId = target,
+                OrgId = orgId,
+                Folders = [new PersonRoomFolder { Id = Guid.NewGuid(), Name = "Work", CreatedAt = now }],
+                PinnedRooms = new Dictionary<Guid, DateTimeOffset> { [sharedRoomId] = now },
+                UpdatedAt = now,
+            });
 
             session.Events.StartStream<StandingApprovalRule>(
                 ruleId,
@@ -747,6 +756,7 @@ public class PersonEraseTests(MeshsteadFixture f) : IAsyncLifetime
 
             (await q.LoadAsync<Job>(jobId)).ShouldBeNull();
             (await q.LoadAsync<JobInboxState>(target)).ShouldBeNull();
+            (await q.LoadAsync<PersonChatOrganization>(target)).ShouldBeNull();
             (await q.LoadAsync<StandingApprovalRule>(ruleId)).ShouldBeNull();
             (await q.Events.FetchStreamStateAsync(ruleId)).ShouldBeNull();
 

@@ -18,6 +18,7 @@ interface Props {
   cancelLabel?: string
   variant?: 'destructive' | 'default'
   busy?: boolean
+  confirmDisabled?: boolean
   confirmTestId?: string
 }
 
@@ -27,6 +28,7 @@ const props = withDefaults(defineProps<Props>(), {
   cancelLabel: 'Cancel',
   variant: 'destructive',
   busy: false,
+  confirmDisabled: false,
 })
 
 const emit = defineEmits<{
@@ -42,38 +44,44 @@ const dialogOpen = computed({
     open.value = value
   },
 })
+
+function onConfirm() {
+  if (!props.busy && !props.confirmDisabled) emit('confirm')
+}
 </script>
 
 <template>
   <AlertDialog v-model:open="dialogOpen">
-    <AlertDialogContent class="sm:max-w-md">
+    <AlertDialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
       <AlertDialogHeader>
         <AlertDialogTitle>{{ title }}</AlertDialogTitle>
         <AlertDialogDescription>{{ description }}</AlertDialogDescription>
       </AlertDialogHeader>
-      <AlertDialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          class="min-h-11 sm:min-h-9"
-          :disabled="busy"
-          data-confirm-cancel
-          @click="dialogOpen = false"
-        >
-          {{ cancelLabel }}
-        </Button>
-        <Button
-          type="button"
-          :variant="variant"
-          class="min-h-11 sm:min-h-9"
-          :disabled="busy"
-          :data-testid="confirmTestId"
-          data-confirm-action
-          @click="emit('confirm')"
-        >
-          {{ busy ? confirmingLabel : confirmLabel }}
-        </Button>
-      </AlertDialogFooter>
+      <form class="flex flex-col gap-4" @submit.prevent="onConfirm">
+        <slot />
+        <AlertDialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            class="min-h-11 sm:min-h-9"
+            :disabled="busy"
+            data-confirm-cancel
+            @click="dialogOpen = false"
+          >
+            {{ cancelLabel }}
+          </Button>
+          <Button
+            type="submit"
+            :variant="variant"
+            class="min-h-11 sm:min-h-9"
+            :disabled="busy || confirmDisabled"
+            :data-testid="confirmTestId"
+            data-confirm-action
+          >
+            {{ busy ? confirmingLabel : confirmLabel }}
+          </Button>
+        </AlertDialogFooter>
+      </form>
     </AlertDialogContent>
   </AlertDialog>
 </template>

@@ -104,6 +104,7 @@ public static class FallbackLine
             FallbackReason.KeyRefused => "refused its key",
             FallbackReason.ModelMissing => "isn't available",
             FallbackReason.Unusable => "can't be used",
+            FallbackReason.SpendCap => "hit a spend cap",
             _ => "isn't answering",
         };
         return $"Answered with {with}: {failed} {why}.";

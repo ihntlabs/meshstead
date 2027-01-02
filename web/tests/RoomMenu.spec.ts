@@ -143,7 +143,7 @@ describe('RoomMenu', () => {
     stubFetch({})
     const { w } = mountMenu(room(), 'p-member')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Leave'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Pin room', 'Move to folder…', 'Leave'])
   })
 
   it('the_owner_sees_every_item', async () => {
@@ -151,7 +151,7 @@ describe('RoomMenu', () => {
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     // The design's order (§7): Leave comes before Delete.
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Disable auto-approve in this room', 'Chat retention…', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Pin room', 'Move to folder…', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Disable auto-approve in this room', 'Chat retention…', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Leave', 'Delete'])
   })
 
   it('an_archived_room_offers_restore_in_place_of_archive', async () => {
@@ -172,7 +172,7 @@ describe('RoomMenu', () => {
     const { mutations } = stubFetch({ 'PUT /api/rooms/r1/open-to-org': { status: 204 } })
     const { w } = mountMenu(managed({ openToOrg: true }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage agents', 'Make invite-only', 'Disable auto-approve in this room', 'Chat retention…', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Pin room', 'Move to folder…', 'Rename', 'Manage agents', 'Make invite-only', 'Disable auto-approve in this room', 'Chat retention…', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
     menuItem('Make invite-only').click()
     await settle()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/open-to-org'])
@@ -226,14 +226,18 @@ describe('RoomMenu', () => {
     expect(dialog()).toBeNull()
   })
 
-  it('a_private_room_offers_notifications_and_chat_retention_only', async () => {
+  it('a_private_room_offers_notifications_personal_organization_and_chat_retention', async () => {
     stubFetch({})
-    const { w } = mountMenu(room({ kind: 'Private' }), 'p-member')
-    await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Chat retention…'])
+    const { w: memberMenu } = mountMenu(room({ kind: 'Private' }), 'p-member')
+    await openMenu(memberMenu)
+    expect(menuItems()).toEqual(['Notifications (All)', 'Pin room', 'Move to folder…', 'Chat retention…'])
 
     const archived = mountMenu(room({ kind: 'Private', archivedAt: FIXED_AT, archivedBy: 'p-member' }), 'p-member')
     await openMenu(archived.w)
+    expect(menuItems()).toEqual(['Notifications (All)'])
+
+    const { w: outsiderMenu } = mountMenu(room({ kind: 'Private' }), 'p-outsider')
+    await openMenu(outsiderMenu)
     expect(menuItems()).toEqual(['Notifications (All)'])
   })
 

@@ -198,6 +198,7 @@ public static class DeactivatePersonEndpoint
             MartenOps.DeleteWhere<ChannelLinkCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
             MartenOps.DeleteWhere<DevicePairingCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
             MartenOps.DeleteWhere<UserSession>(s => s.PersonId == person.Id),
+            MartenOps.DeleteWhere<UserTotp>(t => t.PersonId == person.Id && !t.Enabled),
             MartenOps.DeleteWhere<PushDevice>(d => d.OrgId == caller.OrgId && d.PersonId == person.Id),
         ];
         foreach (var conn in ctx.PersonalConnections)

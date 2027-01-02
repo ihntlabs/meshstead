@@ -55,6 +55,15 @@ public sealed class MessageRecord
     /// <summary>Emoji reactions on this message; null when none.</summary>
     public List<MessageReaction>? Reactions { get; set; }
 
+    /// <summary>Explicit per-message reasoning effort requested when posted, if any.</summary>
+    public Meshstead.Agents.ReasoningEffort? ReasoningEffort { get; set; }
+
+    /// <summary>When this reply was superseded by Regenerate or Edit &amp; resend; null while active.</summary>
+    public DateTimeOffset? SupersededAt { get; set; }
+
+    /// <summary>Why this reply was superseded (<see cref="SupersedeKind.Regenerate"/> stays inspectable in UI attempts; <see cref="SupersedeKind.EditResend"/> is redacted).</summary>
+    public SupersedeKind? SupersededKind { get; set; }
+
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
     public Visibility ToVisibility() => RecordVisibility.From(Scope);
 }

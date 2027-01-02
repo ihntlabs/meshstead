@@ -43,13 +43,16 @@ public static class ListThreadsEndpoint
         var prefsRead = batch.Query<ThreadNotificationPref>()
             .Where(p => p.PersonId == caller.Id && p.RoomId == roomId)
             .ToList();
+        var chatOrgRead = batch.Load<PersonChatOrganization>(caller.Id);
         await batch.Execute(ct);
         var threads = (await threadsRead)
             .OrderByDescending(t => t.LastMessageAt ?? t.StartedAt)
             .ToList();
+        var openById = threads.ToDictionary(t => t.Id);
         var hiddenSet = (await hiddenRead).ToHashSet();
         var cursors = (await cursorsRead).ToDictionary(c => c.ThreadId);
         var prefs = (await prefsRead).ToDictionary(p => p.ThreadId);
+        var chatOrg = await chatOrgRead;
         var roomMembers = room.People.ToHashSet();
         var views = new List<ThreadView>(threads.Count);
         foreach (var t in threads)
@@ -81,15 +84,28 @@ public static class ListThreadsEndpoint
                     c.LastCacheCreationTokens,
                     c.LastCacheReadTokens))
                 .ToList();
-            var isMain = room.MainThreadId == t.Id;
+            var isMain = CallerLiveThreads.IsMainThread(room, t.Id);
             var canDelete = !isMain && ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct));
+            DateTimeOffset? pinnedAt = !isMain && chatOrg is not null && chatOrg.PinnedThreads.TryGetValue(t.Id, out var pAt) ? pAt : null;
+            var branchedFromTitle = t.BranchedFromThreadId is { } parentId
+                && !hiddenSet.Contains(parentId)
+                && openById.TryGetValue(parentId, out var openParent)
+                    ? openParent.Title
+                    : t.BranchedFromTitle;
+            var branches = t.Branches
+                .Where(b => openById.ContainsKey(b.BranchThreadId) && !hiddenSet.Contains(b.BranchThreadId))
+                .Select(b => new ThreadBranchView(b.BranchThreadId, openById[b.BranchThreadId].Title, b.SourceMessageId, b.At))
+                .ToList();
             views.Add(new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now),
                 canDelete, t.OffRecord, yolo,
                 t.LastMessageAt, hasUnread, level, mutedUntil, isMain,
                 promptCache.Count > 0 ? promptCache : null,
                 t.ContinuedFromThreadId, t.ContinuedFromTitle,
                 t.ContinuedToThreadId, t.ContinuedToTitle,
-                t.CompactionCount));
+                t.CompactionCount,
+                t.BranchedFromThreadId, branchedFromTitle, t.BranchedFromMessageId,
+                branches.Count > 0 ? branches : null,
+                pinnedAt));
         }
         return views;
     }

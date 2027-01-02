@@ -229,6 +229,7 @@ public sealed class DelegateTaskTool : ITool
         var store = services.GetRequiredService<IDocumentStore>();
         var plugins = services.GetService<IPluginCatalog>();
         var registry = services.GetService<ToolRegistry>();
+        var spendCaps = services.GetService<ISpendCapEnforcer>();
 
         IReadOnlyCollection<string> ExpandWorkspaceBrowser(IReadOnlyCollection<string> tools)
         {
@@ -259,6 +260,23 @@ public sealed class DelegateTaskTool : ITool
             var resumeParentAgent = await rq.LoadAsync<AgentDefinition>(ctx.Agent.Value, ct);
             if (resumeParentAgent is null || resumeParentAgent.OrgId != ctx.Org.Value)
                 return (null, "Parent agent could not be loaded.");
+
+            var resumeTargetAgent = existing.TargetAgentId == resumeParentAgent.Id
+                ? resumeParentAgent
+                : await rq.LoadAsync<AgentDefinition>(existing.TargetAgentId, ct);
+            if (resumeTargetAgent is null || resumeTargetAgent.OrgId != ctx.Org.Value)
+                return (null, $"No agent named \"{existing.TargetAgentId}\" exists in this organization.");
+            if (spendCaps is not null && resumeTargetAgent.Runtime == AgentRuntimeKind.Native)
+            {
+                var effectiveAgent = existing.ModelTier == SubagentModelTier.Escalation && resumeTargetAgent.EscalationModel is not null
+                    ? resumeTargetAgent.AsEscalated()
+                    : resumeTargetAgent;
+                var chain = effectiveAgent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                var (allowedEntry, verdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                    ctx.Org.Value, ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null, chain, ct: ct);
+                if (allowedEntry is null && verdict.Blocked)
+                    return (null, verdict.UserMessage);
+            }
 
             var activeForResume = parentSubRunId is { } rSubId
                 ? await rq.Query<SubagentRun>()
@@ -327,6 +345,18 @@ public sealed class DelegateTaskTool : ITool
             return (null, $"No agent named \"{targetAgentId.Value}\" exists in this organization.");
         if (targetAgent.IsPersonalExternal)
             return (null, "Personal bridged device agents cannot be invoked as subagents.");
+
+        if (spendCaps is not null && targetAgent.Runtime == AgentRuntimeKind.Native)
+        {
+            var effectiveAgent = args.ModelTier == SubagentModelTier.Escalation && targetAgent.EscalationModel is not null
+                ? targetAgent.AsEscalated()
+                : targetAgent;
+            var chain = effectiveAgent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+            var (allowedEntry, verdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                ctx.Org.Value, ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null, chain, ct: ct);
+            if (allowedEntry is null && verdict.Blocked)
+                return (null, verdict.UserMessage);
+        }
 
         var parentSubRun = parentSubRunId is { } parentSubId
             ? await q.LoadAsync<SubagentRun>(parentSubId, ct)

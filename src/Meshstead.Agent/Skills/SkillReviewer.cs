@@ -24,7 +24,7 @@ namespace Meshstead.Skills;
 /// </summary>
 public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory scopes, IAgentChatClientFactory providers, ContextWindows windows,
     CompactionSettings compaction, TurnSettings settings, IEnumerable<IKnownSecrets> secrets, IToolCatalog catalog, TimeProvider clock,
-    ProviderSkips skips, ILogger<SkillReviewer> logger, IDecisionClassifier? decisionClassifier = null)
+    ProviderSkips skips, ILogger<SkillReviewer> logger, IDecisionClassifier? decisionClassifier = null, ISpendCapEnforcer? spendCaps = null)
 {
     public const int MaxTranscriptChars = 80_000;
     public const int MaxPromptChars = 160_000;
@@ -73,6 +73,23 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         else
         {
             agent = found.Agent.On(ProviderChain.Pick(found.Agent, 0, skips).Entry);
+        }
+        if (spendCaps is not null)
+        {
+            var initialVerdict = await spendCaps.CheckAsync(use.Org.Value, null, agent.Provider, agent.Model, ct);
+            if (initialVerdict.Blocked)
+            {
+                var chain = found.Agent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                var (allowedEntry, _) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                    use.Org.Value, null, chain, startIndex: 0, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+                if (allowedEntry is not { } freeIdx)
+                {
+                    logger.LogInformation("Skills review paused for thread {ThreadId} by {Agent}: org spend cap active ({Scope}).",
+                        run.Claim.ThreadId, run.Claim.Agent, initialVerdict.Scope);
+                    return SkillReview.Stopped;
+                }
+                agent = found.Agent.On(freeIdx);
+            }
         }
         run.Entry = agent;
 
@@ -162,6 +179,36 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         for (var call = 1; call <= SkillLimits.ReviewModelCalls && (call == 1 || size <= most); call++)
         {
             if (!await StillAsync(run, ct)) return SkillReview.Stopped;
+            if (call > 1 && spendCaps is not null)
+            {
+                var loopVerdict = await spendCaps.CheckAsync(use.Org.Value, null, agent.Provider, agent.Model, ct);
+                if (loopVerdict.Blocked)
+                {
+                    var chain = found.Agent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                    var (allowedEntry, _) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                        use.Org.Value, null, chain, startIndex: 0, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+                    if (allowedEntry is not { } freeIdx)
+                    {
+                        logger.LogInformation("Skills review paused mid-loop for thread {ThreadId} by {Agent}: org spend cap active ({Scope}).",
+                            run.Claim.ThreadId, run.Claim.Agent, loopVerdict.Scope);
+                        return SkillReview.Stopped;
+                    }
+                    agent = found.Agent.On(freeIdx);
+                    run.Entry = agent;
+                    window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
+                    most = Math.Min(MaxPromptChars, window * 3L);
+                    if (size > most) break;
+                    try
+                    {
+                        client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(agent, ct), secrets, logger);
+                    }
+                    catch (ProviderException)
+                    {
+                        skips.Fail(agent.Provider, agent.Model, FallbackReason.Unusable);
+                        throw;
+                    }
+                }
+            }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(settings.Timeout);
             ChatResponse response;

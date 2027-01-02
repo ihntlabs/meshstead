@@ -54,7 +54,71 @@ public interface IConversationReader
     /// </summary>
     Task<IReadOnlyList<ConversationSearchHit>> SearchAsync(ConversationSearchOptions options, IReadOnlySet<PersonId> audience,
         OrgSnapshot org, CancellationToken ct);
+
+    /// <summary>Maximum rows returned by <see cref="ReadRegeneratedAttemptsAsync"/>.</summary>
+    public const int MaxAttemptsQueryRows = 200;
+
+    /// <summary>
+    /// Loads visible sibling attempts (active and <see cref="SupersedeKind.Regenerate"/>-superseded, excluding
+    /// <see cref="SupersedeKind.EditResend"/>) replying to any trigger in <paramref name="triggerMessageIds"/>, oldest first.
+    /// </summary>
+    Task<IReadOnlyList<MessageRecord>> ReadRegeneratedAttemptsAsync(
+        ThreadId thread,
+        IReadOnlyCollection<Guid> triggerMessageIds,
+        IReadOnlySet<PersonId> audience,
+        OrgSnapshot org,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Minimal metadata-only shape of non-superseded messages after <paramref name="afterVersion"/> for under-lock
+    /// tail vs mid-thread detection. Never returns message text or scope.
+    /// </summary>
+    Task<IReadOnlyList<TailMessageShape>> ReadTailShapeAsync(
+        ThreadId thread,
+        long afterVersion,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Metadata-only lookup of all agent attempts replying to <paramref name="triggerMessageId"/> that are not yet
+    /// <see cref="SupersedeKind.EditResend"/>-retired, optionally restricted to <paramref name="onlyAgentAuthorId"/>.
+    /// Never returns message text.
+    /// </summary>
+    Task<IReadOnlyList<AttemptRetirementTarget>> ReadAttemptGroupForRetirementAsync(
+        ThreadId thread,
+        Guid triggerMessageId,
+        string? onlyAgentAuthorId,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Wall-1-enforced history slice up to and including <paramref name="upToVersionInclusive"/> together with the
+    /// newest prior summary usable by the entire <paramref name="audience"/> before the oldest included message.
+    /// </summary>
+    Task<BranchHistorySlice> ReadBranchSliceAsync(
+        ThreadId thread,
+        RoomId room,
+        long upToVersionInclusive,
+        IReadOnlySet<PersonId> audience,
+        OrgSnapshot org,
+        int maxMessages,
+        CancellationToken ct);
 }
+
+/// <summary>Minimal metadata for under-lock tail vs mid-thread checks (never carries message text or scope).</summary>
+public sealed record TailMessageShape(Guid Id, long Version, AuthorKind AuthorKind, string AuthorId, Guid? InReplyTo);
+
+/// <summary>Metadata-only target for retiring or deleting agent reply attempts under lock (never carries message text).</summary>
+public sealed record AttemptRetirementTarget(
+    Guid MessageId,
+    Guid? TurnId,
+    string AuthorId,
+    string Scope,
+    bool AlreadySuperseded,
+    IReadOnlyList<string>? AttachmentIds);
+
+/// <summary>Visible branch history slice together with any prior audience-usable compaction summary.</summary>
+public sealed record BranchHistorySlice(
+    IReadOnlyList<MessageRecord> Messages,
+    ThreadSummaryRecord? PriorSummary);
 
 /// <summary>Parameters constraining a cross-thread conversation search.</summary>
 public sealed record ConversationSearchOptions(

@@ -65,6 +65,8 @@ public static class SpeakVoiceEndpoint
 
         var result = await voice.SpeakAsync(
             resolution,
+            caller.OrgId,
+            caller.Id,
             req.Text.Trim(),
             modelOverride: null,
             voiceOverride: voiceOverride,
@@ -81,6 +83,11 @@ public static class SpeakVoiceEndpoint
     private static IResult ToProblem(VoiceFailureKind failure, string message) => failure switch
     {
         VoiceFailureKind.NotEnabled => TypedResults.Problem(Refusals.BadRequest(message)),
+        VoiceFailureKind.SpendCapExceeded => TypedResults.Problem(new ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
+            Title = message,
+        }),
         VoiceFailureKind.ProviderUnavailable => TypedResults.Problem(new ProblemDetails
         {
             Status = StatusCodes.Status503ServiceUnavailable,

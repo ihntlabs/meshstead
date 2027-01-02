@@ -358,6 +358,118 @@ public class MessageRedactionTests
         MessageRedaction.PlanRetentionBatch(maskedStream, msgIds, turnIds, summaryIds).ShouldBeEmpty();
     }
 
+    [Fact]
+    public void plan_masks_edit_resend_superseded_and_leaves_regenerate_intact()
+    {
+        var regenId = Guid.NewGuid();
+        var editResendId = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        IEvent[] stream =
+        [
+            new Event<MessagePosted>(Posted(regenId, "Attempt 1")) { Sequence = 10, Version = 1 },
+            new Event<MessageSuperseded>(new MessageSuperseded(regenId, Thread, Room, Org, actor, T0.AddMinutes(1), SupersedeKind.Regenerate)) { Sequence = 11, Version = 2 },
+            new Event<MessagePosted>(Posted(editResendId, "Old reply")) { Sequence = 20, Version = 3 },
+            new Event<MessageEdited>(Edited(editResendId, "Old reply edited", 2)) { Sequence = 21, Version = 4 },
+            new Event<MessageSuperseded>(new MessageSuperseded(editResendId, Thread, Room, Org, actor, T0.AddMinutes(3), SupersedeKind.EditResend)) { Sequence = 22, Version = 5 },
+        ];
+
+        var regenPlan = MessageRedaction.Plan(stream, regenId);
+        regenPlan.IsDeleted.ShouldBeFalse();
+        regenPlan.SequencesToMask.ShouldBeEmpty();
+        regenPlan.LatestEditedText.ShouldBeNull();
+
+        var editResendPlan = MessageRedaction.Plan(stream, editResendId);
+        editResendPlan.IsDeleted.ShouldBeTrue();
+        editResendPlan.SequencesToMask.Order().ShouldBe([20L, 21L]);
+        editResendPlan.LatestEditedText.ShouldBeNull();
+    }
+
+    [Fact]
+    public void message_record_projection_matches_rebuild_after_masking_for_regenerate_and_edit_resend()
+    {
+        var projection = new MessageRecordProjection();
+        var actor = Guid.NewGuid();
+        var regenId = Guid.NewGuid();
+        var editResendId = Guid.NewGuid();
+
+        var regenEvents = new IEvent[]
+        {
+            new Event<MessagePosted>(Posted(regenId, "Kept attempt") with { ReasoningEffort = Meshstead.Agents.ReasoningEffort.High }) { Sequence = 1, Version = 1 },
+            new Event<MessageSuperseded>(new MessageSuperseded(regenId, Thread, Room, Org, actor, T0.AddMinutes(1), SupersedeKind.Regenerate)) { Sequence = 2, Version = 2 },
+        };
+
+        var regenLive = EvolveAll(projection, regenId, regenEvents);
+        var regenPlan = MessageRedaction.Plan(regenEvents, regenId);
+        regenPlan.SequencesToMask.ShouldBeEmpty();
+        var regenRebuilt = EvolveAll(projection, regenId, ApplyMask(regenEvents, regenPlan));
+
+        regenLive.ShouldNotBeNull();
+        regenLive.Text.ShouldBe("Kept attempt");
+        regenLive.ReasoningEffort.ShouldBe(Meshstead.Agents.ReasoningEffort.High);
+        regenLive.SupersededKind.ShouldBe(SupersedeKind.Regenerate);
+        regenLive.SupersededAt.ShouldBe(T0.AddMinutes(1));
+        regenRebuilt.ShouldBeEquivalentTo(regenLive);
+
+        var editResendEvents = new IEvent[]
+        {
+            new Event<MessagePosted>(Posted(editResendId, "Secret reply")) { Sequence = 10, Version = 3 },
+            new Event<MessageEdited>(Edited(editResendId, "Secret reply v2", 2)) { Sequence = 11, Version = 4 },
+            new Event<MessageSuperseded>(new MessageSuperseded(editResendId, Thread, Room, Org, actor, T0.AddMinutes(3), SupersedeKind.EditResend)) { Sequence = 12, Version = 5 },
+            // Out-of-order Regenerate must not downgrade EditResend, and subsequent edit must not restore text.
+            new Event<MessageSuperseded>(new MessageSuperseded(editResendId, Thread, Room, Org, actor, T0.AddMinutes(4), SupersedeKind.Regenerate)) { Sequence = 13, Version = 6 },
+            new Event<MessageEdited>(Edited(editResendId, "Must not reappear", 5)) { Sequence = 14, Version = 7 },
+        };
+
+        var editResendLive = EvolveAll(projection, editResendId, editResendEvents);
+        var editResendPlan = MessageRedaction.Plan(editResendEvents, editResendId);
+        var editResendRebuilt = EvolveAll(projection, editResendId, ApplyMask(editResendEvents, editResendPlan));
+
+        editResendLive.ShouldNotBeNull();
+        editResendLive.Text.ShouldBe("");
+        editResendLive.SupersededKind.ShouldBe(SupersedeKind.EditResend);
+        editResendLive.SupersededAt.ShouldBe(T0.AddMinutes(3));
+        editResendRebuilt.ShouldBeEquivalentTo(editResendLive);
+    }
+
+    [Fact]
+    public void turn_record_projection_sets_superseded_at_idempotently()
+    {
+        var projection = new TurnRecordProjection();
+        var turnId = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var first = T0.AddMinutes(1);
+        var second = T0.AddMinutes(5);
+
+        TurnRecord? snap = null;
+        snap = projection.Evolve(snap, turnId, new Event<TurnQueued>(new TurnQueued(turnId, "sage", Guid.NewGuid(), TurnMode.Required)) { StreamId = Thread });
+        snap = projection.Evolve(snap, turnId, new Event<TurnSuperseded>(new TurnSuperseded(turnId, Thread, Room, Org, actor, first, SupersedeKind.Regenerate)) { StreamId = Thread });
+        snap = projection.Evolve(snap, turnId, new Event<TurnSuperseded>(new TurnSuperseded(turnId, Thread, Room, Org, actor, second, SupersedeKind.EditResend)) { StreamId = Thread });
+
+        snap.SupersededAt.ShouldBe(first);
+    }
+
+    private static MessageRecord? EvolveAll(MessageRecordProjection projection, Guid id, IEnumerable<IEvent> events)
+    {
+        MessageRecord? snap = null;
+        foreach (var ev in events)
+            snap = projection.Evolve(snap, id, ev);
+        return snap;
+    }
+
+    private static IEvent[] ApplyMask(IReadOnlyList<IEvent> events, MessageRedactionPlan plan) =>
+    [
+        .. events.Select(ev =>
+        {
+            if (!plan.SequencesToMask.Contains(ev.Sequence)) return ev;
+            return ev.Data switch
+            {
+                MessagePosted p => new Event<MessagePosted>(MessageRedaction.Mask(p)) { Sequence = ev.Sequence, Version = ev.Version, Timestamp = ev.Timestamp },
+                MessageEdited ed => new Event<MessageEdited>(MessageRedaction.Mask(ed)) { Sequence = ev.Sequence, Version = ev.Version, Timestamp = ev.Timestamp },
+                _ => ev,
+            };
+        }),
+    ];
+
     private static MessagePosted Posted(Guid messageId, string text) =>
         new(messageId, Thread, Room, Org, AuthorKind.Person, Guid.NewGuid().ToString(), text, $"room:{Room}", T0, null);
 

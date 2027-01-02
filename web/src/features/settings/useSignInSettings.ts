@@ -69,6 +69,7 @@ export function useSignInSettings() {
   const reverifyBusy = shallowRef<'passkey' | 'password' | 'oidc' | null>(null)
   const reverifyError = shallowRef('')
   const reverifyPasswordText = shallowRef('')
+  const reverifyTotpCode = shallowRef('')
 
   const showReverifyPanel = computed(() => Boolean(needsReverify.value || info.value?.recentSignIn === false))
   const canReverifyPasskey = computed(() => Boolean(info.value?.passkey && !info.value?.ssoOnly))
@@ -102,7 +103,7 @@ export function useSignInSettings() {
     reverifyBusy.value = 'password'
     reverifyError.value = ''
     try {
-      await reverifyPassword(reverifyPasswordText.value)
+      await reverifyPassword(reverifyPasswordText.value, reverifyTotpCode.value.trim() || undefined)
       needsReverify.value = false
       void syncPushOnBoot()
       await queryClient.invalidateQueries({ queryKey: keys.signIn.root() })
@@ -111,6 +112,7 @@ export function useSignInSettings() {
       reverifyError.value = problemMessage(e)
     } finally {
       reverifyPasswordText.value = ''
+      reverifyTotpCode.value = ''
       reverifyBusy.value = null
     }
   }
@@ -368,6 +370,7 @@ export function useSignInSettings() {
     reverifyBusy,
     reverifyError,
     reverifyPasswordText,
+    reverifyTotpCode,
     requestReverify,
     doReverifyPasskey,
     doReverifyPassword,

@@ -53,6 +53,15 @@ const reverifyOpen = shallowRef(false)
 const reverifyBusy = shallowRef<'passkey' | 'password' | 'oidc' | null>(null)
 const reverifyError = shallowRef('')
 const reverifyPasswordText = shallowRef('')
+const reverifyTotpCode = shallowRef('')
+
+watch(reverifyOpen, (open) => {
+  if (!open) {
+    reverifyPasswordText.value = ''
+    reverifyTotpCode.value = ''
+    reverifyError.value = ''
+  }
+})
 
 const signInQuery = useQuery({
   queryKey: keys.signIn.mine(),
@@ -98,6 +107,7 @@ const saveEmail = useMutation({
     if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
       reverifyError.value = ''
       reverifyPasswordText.value = ''
+      reverifyTotpCode.value = ''
       reverifyOpen.value = true
     } else if (e instanceof ApiError && (e.status === 400 || e.status === 409)) {
       emailRefusal.value = e.message
@@ -123,6 +133,7 @@ function confirmRemoveEmail() {
 async function completeReverify() {
   reverifyOpen.value = false
   reverifyPasswordText.value = ''
+  reverifyTotpCode.value = ''
   reverifyError.value = ''
   await queryClient.invalidateQueries({ queryKey: keys.signIn.mine() })
   saveEmail.mutate(pendingEmailTarget.value)
@@ -147,12 +158,13 @@ async function doReverifyPassword() {
   reverifyBusy.value = 'password'
   reverifyError.value = ''
   try {
-    await reverifyPassword(reverifyPasswordText.value)
+    await reverifyPassword(reverifyPasswordText.value, reverifyTotpCode.value.trim() || undefined)
     await completeReverify()
   } catch (e) {
     reverifyError.value = problemMessage(e)
   } finally {
     reverifyPasswordText.value = ''
+    reverifyTotpCode.value = ''
     reverifyBusy.value = null
   }
 }
@@ -345,6 +357,21 @@ const cancelPendingEmail = useMutation({
           <Field>
             <FieldLabel for="email-reverify-password">Current password</FieldLabel>
             <SecretInput id="email-reverify-password" v-model="reverifyPasswordText" autocomplete="current-password" required />
+          </Field>
+          <Field v-if="Boolean(signInQuery.data.value?.totpEnabled)">
+            <FieldLabel for="email-reverify-totp">Authenticator or recovery code</FieldLabel>
+            <Input
+              id="email-reverify-totp"
+              v-model="reverifyTotpCode"
+              data-email-reverify-totp
+              class="font-mono"
+              autocorrect="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              maxlength="15"
+              placeholder="123456 or XXXXX-XXXXX"
+              required
+            />
           </Field>
           <div class="flex flex-wrap gap-2">
             <Button type="submit" class="min-h-11 sm:min-h-9" :disabled="reverifyBusy !== null">

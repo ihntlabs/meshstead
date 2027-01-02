@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using Marten;
+using Meshstead.Auth;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -11,6 +13,8 @@ using Wolverine.Http;
 namespace Meshstead.Web.Auth;
 
 public sealed record PasswordSignIn(string? Name, string? Password);
+
+public sealed record PasswordSignInChallengeResponse(bool TwoFactorRequired = true);
 
 public static class PasswordSignInEndpoint
 {
@@ -80,15 +84,37 @@ public static class PasswordSignInEndpoint
             return Failed();
         }
 
-        await users.ResetAccessFailedCountAsync(user);
+        await SignIns.ResetFailuresAsync(db, user.Id);
         if (!await signIn.CanSignInAsync(user))
             return Failed();
 
-        var person = await session.LoadAsync<Meshstead.Orgs.Person>(user.PersonId, ct);
-        if (person is { DisabledAt: not null } or { ErasedAt: not null })
+        var batch = session.CreateBatchQuery();
+        var personRead = batch.Load<Meshstead.Orgs.Person>(user.PersonId);
+        var totpRead = batch.Load<UserTotp>(user.PersonId);
+        await batch.Execute(ct);
+
+        var person = await personRead;
+        var totp = await totpRead;
+        if (person is null || person.DisabledAt is not null || person.ErasedAt is not null)
             return Failed();
 
-        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person?.OrgId ?? Guid.Empty, "pwd", clock, persistent: true, ct);
+        if (totp is { Enabled: true })
+        {
+            var dataProtection = context.RequestServices.GetRequiredService<IDataProtectionProvider>();
+            TwoFactorChallengeCookie.Issue(
+                context,
+                dataProtection,
+                user.PersonId,
+                user.SecurityStamp ?? "",
+                clock.GetUtcNow(),
+                isRecoveryReset: false);
+            return Results.Ok(new PasswordSignInChallengeResponse());
+        }
+
+        if (context.Request.Cookies.ContainsKey(TwoFactorChallengeCookie.CookieName))
+            TwoFactorChallengeCookie.Clear(context);
+
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
         return Results.NoContent();
     }
 

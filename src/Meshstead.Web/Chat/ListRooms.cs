@@ -37,6 +37,7 @@ public static class ListRoomsEndpoint
         var agentsRead = batch.Query<AgentDefinition>()
             .Where(a => a.OrgId == caller.OrgId)
             .ToList();
+        var chatOrgRead = batch.Load<PersonChatOrganization>(caller.Id);
         await batch.Execute(ct);
 
         var rooms = await roomsRead;
@@ -46,6 +47,8 @@ public static class ListRoomsEndpoint
         var prefs = (await prefsRead).ToDictionary(p => p.RoomId);
         var people = (await peopleRead).ToDictionary(p => p.Id, p => p.DisplayName);
         var agents = (await agentsRead).ToDictionary(a => a.Id, a => a.DisplayName, StringComparer.Ordinal);
+        var chatOrg = await chatOrgRead;
+        var foldersById = chatOrg?.Folders.ToDictionary(f => f.Id, f => f.Name) ?? [];
 
         var unreadByRoom = new Dictionary<Guid, int>();
         var lastActivityByRoom = new Dictionary<Guid, DateTimeOffset>();
@@ -80,7 +83,17 @@ public static class ListRoomsEndpoint
                 ? pref.EffectiveAt(now)
                 : (NotificationLevel.All, (DateTimeOffset?)null);
             DateTimeOffset? lastActivityAt = lastActivityByRoom.TryGetValue(r.Id, out var ts) ? ts : null;
-            return RoomView.For(r, caller, displayName, unreadCount, level, mutedUntil, lastActivityAt);
+            DateTimeOffset? pinnedAt = chatOrg is not null && chatOrg.PinnedRooms.TryGetValue(r.Id, out var pAt) ? pAt : null;
+            Guid? folderId = null;
+            string? folderName = null;
+            if (chatOrg is not null
+                && chatOrg.RoomFolders.TryGetValue(r.Id, out var fId)
+                && foldersById.TryGetValue(fId, out var fName))
+            {
+                folderId = fId;
+                folderName = fName;
+            }
+            return RoomView.For(r, caller, displayName, unreadCount, level, mutedUntil, lastActivityAt, pinnedAt, folderId, folderName);
         })
         .OrderByDescending(v => v.LastActivityAt.HasValue)
         .ThenByDescending(v => v.LastActivityAt)

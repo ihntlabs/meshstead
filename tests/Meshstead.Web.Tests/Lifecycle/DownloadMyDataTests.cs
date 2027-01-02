@@ -1150,6 +1150,104 @@ public class DownloadMyDataTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task chat_organization_export_includes_live_and_archived_accessible_and_excludes_stale_or_foreign()
+    {
+        var alice = (await f.SetupOrgAsync("Alice Export")).PersonId;
+        var bob = (await f.AddPersonAsync(alice, "Bob Export")).PersonId;
+        var orgId = await f.OrgOfAsync(alice);
+        await f.CreateAgentAsync(alice);
+
+        var activeRoom = await f.CreateSharedRoomAsync(alice, "Active Room", [bob], ["jules"]);
+        var activeThread = await f.StartThreadAsync(alice, activeRoom, "Open thread");
+        var archivedRoom = await f.CreateSharedRoomAsync(alice, "Archived Room", [bob], ["jules"]);
+        var archivedThread = await f.StartThreadAsync(alice, archivedRoom, "Open in archived");
+        var leftRoom = await f.CreateSharedRoomAsync(bob, "Left Room", [], ["jules"]);
+        var closedThread = await f.StartThreadAsync(alice, activeRoom, "Closed thread");
+
+        var now = DateTimeOffset.UtcNow;
+        var aliceFolderId = Guid.NewGuid();
+        var bobFolderId = Guid.NewGuid();
+        var deletedRoomId = Guid.NewGuid();
+        var danglingFolderId = Guid.NewGuid();
+
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var archived = (await session.LoadAsync<Room>(archivedRoom))!;
+            archived.ArchivedAt = now;
+            session.Store(archived);
+
+            var closed = (await session.LoadAsync<ConversationThread>(closedThread))!;
+            closed.ClosedAt = now;
+            session.Store(closed);
+
+            session.Store(new PersonChatOrganization
+            {
+                Id = alice,
+                PersonId = alice,
+                OrgId = orgId,
+                Folders = [new PersonRoomFolder { Id = aliceFolderId, Name = "Work", CreatedAt = now }],
+                PinnedRooms = new Dictionary<Guid, DateTimeOffset>
+                {
+                    [activeRoom] = now.AddMinutes(-5),
+                    [archivedRoom] = now.AddMinutes(-4),
+                    [leftRoom] = now.AddMinutes(-3),
+                    [deletedRoomId] = now.AddMinutes(-2),
+                },
+                PinnedThreads = new Dictionary<Guid, DateTimeOffset>
+                {
+                    [activeThread] = now.AddMinutes(-5),
+                    [archivedThread] = now.AddMinutes(-4),
+                    [closedThread] = now.AddMinutes(-3),
+                },
+                RoomFolders = new Dictionary<Guid, Guid>
+                {
+                    [activeRoom] = aliceFolderId,
+                    [archivedRoom] = aliceFolderId,
+                    [leftRoom] = aliceFolderId,
+                    [deletedRoomId] = aliceFolderId,
+                },
+                UpdatedAt = now,
+            });
+            session.Store(new PersonChatOrganization
+            {
+                Id = bob,
+                PersonId = bob,
+                OrgId = orgId,
+                Folders = [new PersonRoomFolder { Id = bobFolderId, Name = "Bob Secret Folder", CreatedAt = now }],
+                UpdatedAt = now,
+            });
+            await session.SaveChangesAsync();
+        }
+
+        // Also seed a dangling folder reference in RoomFolders on a second room to ensure export drops it.
+        var extraRoom = await f.CreateSharedRoomAsync(alice, "Extra Room", [bob], ["jules"]);
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var aliceOrg = (await session.LoadAsync<PersonChatOrganization>(alice))!;
+            aliceOrg.RoomFolders[extraRoom] = danglingFolderId;
+            session.Store(aliceOrg);
+            await session.SaveChangesAsync();
+        }
+
+        var export = await GetExportAsync(alice);
+        export.Status.ShouldBe(200);
+        var entries = ReadZipEntries(export.Body);
+        var chatOrgJson = Text(entries["preferences/chat-organization.json"]);
+        using var doc = JsonDocument.Parse(chatOrgJson);
+        var root = doc.RootElement;
+
+        root.GetProperty("folders").EnumerateArray().Select(f => f.GetProperty("name").GetString())
+            .ShouldBe(["Work"]);
+        root.GetProperty("pinnedRooms").EnumerateArray().Select(r => r.GetProperty("roomId").GetGuid())
+            .ShouldBe([activeRoom, archivedRoom]);
+        root.GetProperty("pinnedThreads").EnumerateArray().Select(t => t.GetProperty("threadId").GetGuid())
+            .ShouldBe([activeThread, archivedThread]);
+        root.GetProperty("roomFolders").EnumerateArray().Select(rf => rf.GetProperty("roomId").GetGuid())
+            .ShouldBe([activeRoom, archivedRoom], ignoreOrder: true);
+        chatOrgJson.ShouldNotContain("Bob Secret Folder");
+    }
+
+    [Fact]
     public async Task concurrent_export_for_same_person_is_refused_with_429_and_missing_files_produce_notice()
     {
         var setup = await f.SetupOrgAsync("Concurrency Admin");

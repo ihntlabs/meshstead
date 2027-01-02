@@ -39,7 +39,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         while (visible.Count < last)
         {
             var query = session.Query<MessageRecord>()
-                .Where(m => m.ThreadId == thread.Value && m.Scope.IsOneOf(scopes));
+                .Where(m => m.ThreadId == thread.Value && m.Scope.IsOneOf(scopes) && m.SupersededAt == null);
             if (before is { } b) query = query.Where(m => m.Version < b);
             if (after is { } a) query = query.Where(m => m.Version > a);
             var page = await query.OrderByDescending(m => m.Version).Take(PageSize).ToListAsync(ct);
@@ -73,7 +73,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         while (visible.Count < max)
         {
             var query = session.Query<MessageRecord>()
-                .Where(m => m.ThreadId == thread.Value && m.Version > after && m.Scope.IsOneOf(scopes));
+                .Where(m => m.ThreadId == thread.Value && m.Version > after && m.Scope.IsOneOf(scopes) && m.SupersededAt == null);
             if (upToVersion is { } cap) query = query.Where(m => m.Version <= cap);
             var page = await query
                 .OrderBy(m => m.Version)
@@ -102,7 +102,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         if (ids.Length == 0 || audience.Count == 0) return [];
 
         var orgId = org.Id.Value;
-        var found = await session.Query<MessageRecord>().Where(m => m.Id.IsOneOf(ids) && m.OrgId == orgId).ToListAsync(ct);
+        var found = await session.Query<MessageRecord>().Where(m => m.Id.IsOneOf(ids) && m.OrgId == orgId && m.SupersededAt == null).ToListAsync(ct);
         if (found.Count == 0) return [];
         // A deleted chat is closed before its messages are erased: from then on they are no one's to read.
         var open = (await session.LoadManyAsync<ConversationThread>(ct, found.Select(m => m.ThreadId).Distinct()))
@@ -120,7 +120,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         if (ids.Length == 0) return new HashSet<Guid>();
 
         var orgId = org.Value;
-        var found = await session.Query<MessageRecord>().Where(m => m.Id.IsOneOf(ids) && m.OrgId == orgId).ToListAsync(ct);
+        var found = await session.Query<MessageRecord>().Where(m => m.Id.IsOneOf(ids) && m.OrgId == orgId && m.SupersededAt == null).ToListAsync(ct);
         if (found.Count == 0) return new HashSet<Guid>();
 
         var open = (await session.LoadManyAsync<ConversationThread>(ct, found.Select(m => m.ThreadId).Distinct()))
@@ -135,7 +135,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
         // A step and a summary were made in the thread's room, so they are only for an audience that is all in that
         // room now. A thread we cannot find has no room to check against: leave both out.
-        var room = (await session.LoadAsync<ConversationThread>(thread.Value, ct))?.RoomId is { } r ? new RoomId(r) : (RoomId?)null;
+        var threadDoc = await session.LoadAsync<ConversationThread>(thread.Value, ct);
+        var room = threadDoc?.RoomId is { } r ? new RoomId(r) : (RoomId?)null;
         var inRoom = room is { } roomId && VisibilityPolicy.UsableFor(audience, Visibility.Of(Scope.Room(roomId)), org);
 
         var summary = inRoom ? await UsableSummaryAsync(thread, room!.Value, audience, org, ct) : null;
@@ -150,7 +151,9 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             .ToListAsync(ct);
 
         // A step is decided after the message it answers, so a step answering a message after the summary is after it too.
+        var supersededTurns = threadDoc!.SupersededTurns;
         var steps = stored
+            .Where(s => s.TurnId == liveTurn?.Value || !supersededTurns.Contains(s.TurnId))
             .OrderBy(s => s.Version).ThenBy(s => s.TurnId).ThenBy(s => s.Step)
             .Select(s => ForAudience(s, audience, org, s.TurnId == liveTurn?.Value))
             .ToList();
@@ -271,7 +274,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         IQueryable<MessageRecord> BuildBaseQuery()
         {
             var q = session.Query<MessageRecord>()
-                .Where(m => m.OrgId == orgId && m.RoomId.IsOneOf(liveRoomIds) && m.Scope.IsOneOf(scopes) && !m.OffRecord);
+                .Where(m => m.OrgId == orgId && m.RoomId.IsOneOf(liveRoomIds) && m.Scope.IsOneOf(scopes) && !m.OffRecord && m.SupersededAt == null);
             if (options.OnlyThreadId is { } onlyThread) q = q.Where(m => m.ThreadId == onlyThread);
             if (options.ExcludeThreadId is { } exclThread) q = q.Where(m => m.ThreadId != exclThread);
             if (options.AuthorKind is { } authorKind) q = q.Where(m => m.AuthorKind == authorKind);
@@ -327,12 +330,12 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             foreach (var msg in matched)
             {
                 prevTasks[msg.Id] = batch.Query<MessageRecord>()
-                    .Where(m => m.ThreadId == msg.ThreadId && m.Version < msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes))
+                    .Where(m => m.ThreadId == msg.ThreadId && m.Version < msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes) && m.SupersededAt == null)
                     .OrderByDescending(m => m.Version)
                     .Take(fetchCount)
                     .ToList();
                 nextTasks[msg.Id] = batch.Query<MessageRecord>()
-                    .Where(m => m.ThreadId == msg.ThreadId && m.Version > msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes))
+                    .Where(m => m.ThreadId == msg.ThreadId && m.Version > msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes) && m.SupersededAt == null)
                     .OrderBy(m => m.Version)
                     .Take(fetchCount)
                     .ToList();
@@ -598,5 +601,101 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         }
 
         return (null, null);
+    }
+
+    public async Task<IReadOnlyList<MessageRecord>> ReadRegeneratedAttemptsAsync(
+        ThreadId thread,
+        IReadOnlyCollection<Guid> triggerMessageIds,
+        IReadOnlySet<PersonId> audience,
+        OrgSnapshot org,
+        CancellationToken ct)
+    {
+        var ids = triggerMessageIds.Distinct().ToArray();
+        if (ids.Length == 0 || audience.Count == 0) return [];
+
+        var scopes = CandidateScopes(audience, org);
+        var rows = await session.Query<MessageRecord>()
+            .Where(m => m.ThreadId == thread.Value
+                && m.AuthorKind == AuthorKind.Agent
+                && m.InReplyTo != null
+                && ids.Contains(m.InReplyTo.Value)
+                && m.Scope.IsOneOf(scopes)
+                && (m.SupersededAt == null || m.SupersededKind != SupersedeKind.EditResend))
+            .OrderByDescending(m => m.Version)
+            .Take(IConversationReader.MaxAttemptsQueryRows)
+            .ToListAsync(ct);
+
+        return [.. rows
+            .Where(r => VisibilityPolicy.UsableFor(audience, r.ToVisibility(), org))
+            .OrderBy(r => r.Version)];
+    }
+
+    public async Task<IReadOnlyList<TailMessageShape>> ReadTailShapeAsync(
+        ThreadId thread,
+        long afterVersion,
+        CancellationToken ct)
+    {
+        var rows = await session.Query<MessageRecord>()
+            .Where(m => m.ThreadId == thread.Value && m.Version > afterVersion && m.SupersededAt == null)
+            .OrderBy(m => m.Version)
+            .Select(m => new { m.Id, m.Version, m.AuthorKind, m.AuthorId, m.InReplyTo })
+            .ToListAsync(ct);
+
+        return [.. rows.Select(r => new TailMessageShape(r.Id, r.Version, r.AuthorKind, r.AuthorId, r.InReplyTo))];
+    }
+
+    public async Task<IReadOnlyList<AttemptRetirementTarget>> ReadAttemptGroupForRetirementAsync(
+        ThreadId thread,
+        Guid triggerMessageId,
+        string? onlyAgentAuthorId,
+        CancellationToken ct)
+    {
+        var query = session.Query<MessageRecord>()
+            .Where(m => m.ThreadId == thread.Value
+                && m.AuthorKind == AuthorKind.Agent
+                && m.InReplyTo == triggerMessageId
+                && (m.SupersededAt == null || m.SupersededKind != SupersedeKind.EditResend));
+        if (onlyAgentAuthorId is not null)
+            query = query.Where(m => m.AuthorId == onlyAgentAuthorId);
+
+        var rows = await query
+            .OrderBy(m => m.Version)
+            .Take(IConversationReader.MaxAttemptsQueryRows)
+            .ToListAsync(ct);
+
+        return [.. rows.Select(r => new AttemptRetirementTarget(
+            r.Id,
+            r.TurnId,
+            r.AuthorId,
+            r.Scope,
+            r.SupersededAt is not null,
+            r.Attachments is { Count: > 0 } ? r.Attachments.Select(a => a.AttachmentId).ToList() : null))];
+    }
+
+    public async Task<BranchHistorySlice> ReadBranchSliceAsync(
+        ThreadId thread,
+        RoomId room,
+        long upToVersionInclusive,
+        IReadOnlySet<PersonId> audience,
+        OrgSnapshot org,
+        int maxMessages,
+        CancellationToken ct)
+    {
+        if (upToVersionInclusive <= 0 || maxMessages <= 0 || audience.Count == 0)
+            return new BranchHistorySlice([], null);
+
+        var beforeVersion = upToVersionInclusive == long.MaxValue ? (long?)null : upToVersionInclusive + 1;
+        var messages = await ReadAfterAsync(thread, audience, org, Math.Min(maxMessages, MaxLast), after: null, ct, beforeVersion: beforeVersion);
+        var oldestIncludedVersion = messages.Count > 0 ? messages[0].Version : beforeVersion ?? long.MaxValue;
+
+        var candidates = await session.Query<ThreadSummaryRecord>()
+            .Where(s => s.ThreadId == thread.Value && s.UpToVersion < oldestIncludedVersion)
+            .OrderByDescending(s => s.UpToVersion)
+            .ToListAsync(ct);
+        var summary = candidates.FirstOrDefault(s =>
+            s.RoomId == room.Value
+            && audience.All(p => s.Audience.Contains(p.Value)));
+
+        return new BranchHistorySlice(messages, summary);
     }
 }

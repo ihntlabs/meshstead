@@ -48,6 +48,8 @@ public sealed class BackgroundProviderCallRecord
     public long? OutputTokens { get; set; }
     public long? CachedInputTokens { get; set; }
     public DateTimeOffset At { get; set; }
+    /// <summary>The person whose turn triggered the call when user-initiated (e.g. subagent, advisor); null for unattributed org background work and legacy migrated rows.</summary>
+    public Guid? PersonId { get; set; }
 }
 
 /// <summary>

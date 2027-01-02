@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Marten;
+using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Secrets;
 using Meshstead.Voice;
@@ -15,6 +16,7 @@ public enum VoiceFailureKind
     ProviderUnavailable,
     AudioTooLarge,
     UpstreamError,
+    SpendCapExceeded,
 }
 
 public sealed record VoiceOperationResult<T>(
@@ -35,8 +37,10 @@ public sealed class VoiceService(
     ProviderDirectory providers,
     ISecretProtector protector,
     VoiceDefaults defaults,
-    IVoiceClient client)
+    IVoiceClient client,
+    ISpendCapEnforcer? spendCaps = null)
 {
+    private readonly ISpendCapEnforcer _spendCaps = spendCaps ?? NoSpendCapEnforcer.Instance;
     public async Task<VoiceSettings?> GetSettingsAsync(Guid orgId, CancellationToken ct)
     {
         await using var session = store.QuerySession();
@@ -187,6 +191,7 @@ public sealed class VoiceService(
 
     public async Task<VoiceOperationResult<VoiceTranscriptionResult>> TranscribeAsync(
         Guid orgId,
+        Guid? personId,
         Stream audioStream,
         long? audioLength,
         string fileName,
@@ -204,6 +209,8 @@ public sealed class VoiceService(
 
         return await TranscribeAsync(
             resolution,
+            orgId,
+            personId,
             audioStream,
             audioLength,
             fileName,
@@ -217,6 +224,8 @@ public sealed class VoiceService(
 
     public async Task<VoiceOperationResult<VoiceTranscriptionResult>> TranscribeAsync(
         VoiceResolution resolution,
+        Guid orgId,
+        Guid? personId,
         Stream audioStream,
         long? audioLength,
         string fileName,
@@ -230,6 +239,10 @@ public sealed class VoiceService(
         var maxBytes = resolution.MaxAudioBytes;
         if (audioLength.HasValue && audioLength.Value > maxBytes)
             return new(null, VoiceFailureKind.AudioTooLarge, $"Audio exceeds maximum allowed size of {maxBytes} bytes.");
+
+        var capVerdict = await CheckSpendCapAsync(orgId, personId, resolution, modelOverride, isTts: false, ct);
+        if (capVerdict.Blocked)
+            return new(null, VoiceFailureKind.SpendCapExceeded, capVerdict.ApiMessage);
 
         Stream streamToSend = audioStream;
         MemoryStream? buffered = null;
@@ -280,6 +293,8 @@ public sealed class VoiceService(
 
     public async Task<VoiceOperationResult<VoiceSpeechResult>> SpeakAsync(
         VoiceResolution resolution,
+        Guid orgId,
+        Guid? personId,
         string input,
         string? modelOverride,
         string? voiceOverride,
@@ -287,6 +302,10 @@ public sealed class VoiceService(
         double? speed,
         CancellationToken ct)
     {
+        var capVerdict = await CheckSpendCapAsync(orgId, personId, resolution, modelOverride, isTts: true, ct);
+        if (capVerdict.Blocked)
+            return new(null, VoiceFailureKind.SpendCapExceeded, capVerdict.ApiMessage);
+
         var kind = VoiceProviderKinds.Normalize(resolution.Settings.TtsKind);
         var model = !string.IsNullOrWhiteSpace(modelOverride)
             ? modelOverride.Trim()
@@ -313,6 +332,36 @@ public sealed class VoiceService(
         {
             return new(null, VoiceFailureKind.UpstreamError, ex.Message, ex.StatusCode);
         }
+    }
+
+    private Task<SpendCapVerdict> CheckSpendCapAsync(
+        Guid orgId,
+        Guid? personId,
+        VoiceResolution resolution,
+        string? modelOverride,
+        bool isTts,
+        CancellationToken ct)
+    {
+        var target = resolution.Target;
+        var kind = VoiceProviderKinds.Normalize(isTts ? resolution.Settings.TtsKind : resolution.Settings.SttKind);
+        if (kind is VoiceProviderKinds.Browser or VoiceProviderKinds.Edge
+            || LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(target.BaseUrl))
+            return Task.FromResult(SpendCapVerdict.Permit);
+
+        var effectiveModel = !string.IsNullOrWhiteSpace(modelOverride)
+            ? modelOverride.Trim()
+            : (isTts
+                ? (!string.IsNullOrWhiteSpace(resolution.Settings.TtsModel) ? resolution.Settings.TtsModel : VoiceSettings.DefaultTtsModelFor(kind))
+                : (!string.IsNullOrWhiteSpace(resolution.Settings.SttModel) ? resolution.Settings.SttModel : VoiceSettings.DefaultSttModelFor(kind)));
+
+        return _spendCaps.CheckAsync(
+            orgId,
+            personId,
+            target.ProviderSlug ?? target.Kind,
+            effectiveModel,
+            ct,
+            providerKind: target.ResolvedKind ?? target.Kind,
+            providerBaseUrl: target.BaseUrl);
     }
 
     public async Task<VoiceTestView> TestAsync(TestVoiceRequest req, VoiceSettings? existing, CancellationToken ct)
@@ -478,7 +527,7 @@ public sealed class VoiceService(
         if (resolved is not { Kind: ProviderKinds.OpenAiCompatible, KeyUnreadable: false, BaseUrl: { Length: > 0 } baseUrl })
             return null;
 
-        return new VoiceProviderTarget(baseUrl, resolved.ApiKey, VoiceProviderKinds.Provider);
+        return new VoiceProviderTarget(baseUrl, resolved.ApiKey, VoiceProviderKinds.Provider, ProviderSlug: resolved.Name, ResolvedKind: resolved.Kind);
     }
 
     private static string? TrimOrNull(string? value) =>

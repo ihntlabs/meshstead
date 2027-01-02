@@ -38,6 +38,33 @@ export type ComposerAttachment = {
   error?: string | null
 }
 
+export type SupersedeKind = 'Regenerate' | 'EditResend'
+
+export type MessageAttempt = {
+  messageId: string
+  turnId: string | null
+  text: string
+  at: string
+  fallback?: string | null
+  routingNote?: string | null
+  attachments?: MessageAttachment[] | null
+  reactions?: MessageReactionGroup[] | null
+  superseded?: boolean
+}
+
+export type StoppedTurnInfo = {
+  turnId: string
+  agent: string
+  agentName: string
+}
+
+export type ThreadBranchLink = {
+  threadId: string
+  title: string
+  sourceMessageId: string
+  at: string
+}
+
 /** `job`: set on a job's message only; absent from an older server. `fallback`: on an agent's reply that a backup model answered, the line saying so (e.g. "Answered with b: a hit its usage limit."); null or absent otherwise. `routingNote`: quiet auto-selected reasoning effort note. */
 export type ChatMessage = {
   messageId: string
@@ -57,6 +84,10 @@ export type ChatMessage = {
   editedAt?: string | null
   reactions?: MessageReactionGroup[] | null
   version?: number | null
+  attempts?: MessageAttempt[] | null
+  superseded?: boolean | null
+  stoppedTurns?: StoppedTurnInfo[] | null
+  fallbackReplies?: ChatMessage[] | null
 }
 
 export type MessageReactor = { kind: AuthorKind; id: string; name: string }
@@ -73,6 +104,43 @@ export type MessageEditedEvent = {
 export type MessageDeletedEvent = {
   messageId: string
   threadId: string
+}
+
+export type MessageSupersededEvent = {
+  messageId: string
+  threadId: string
+  kind: SupersedeKind
+  replacementTurnId?: string | null
+}
+
+export type ThreadBranchedResponse = {
+  threadId: string
+  title: string
+  branchedFromThreadId: string
+  branchedFromMessageId: string
+}
+
+export type RegenerateTurnResponse = {
+  outcome: 'InPlace' | 'Branched'
+  threadId: string
+  turnId: string
+  supersededMessageId?: string | null
+  branchTitle?: string | null
+  branchedFromThreadId?: string | null
+  branchedFromMessageId?: string | null
+}
+
+export type EditAndResendResponse = {
+  outcome: 'InPlace' | 'Branched'
+  threadId: string
+  messageId: string
+  text: string
+  editedAt: string
+  queuedTurns: number
+  supersededMessageIds?: string[] | null
+  branchTitle?: string | null
+  branchedFromThreadId?: string | null
+  branchedFromMessageId?: string | null
 }
 
 export type ThreadSearchHit = {
@@ -124,6 +192,8 @@ export type GifStatus = {
   enabled: boolean
 }
 
+export type ChatFolder = { id: string; name: string }
+
 export type Room = {
   id: string
   kind: RoomKind
@@ -143,6 +213,9 @@ export type Room = {
   mainThreadId?: string | null
   lastActivityAt?: string | null
   allowMemberYolo?: boolean
+  pinnedAt?: string | null
+  folderId?: string | null
+  folderName?: string | null
   chatRetentionDays?: number | null
 }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
@@ -189,6 +262,11 @@ export type Thread = {
   continuedToThreadId?: string | null
   continuedToTitle?: string | null
   compactionCount?: number
+  branchedFromThreadId?: string | null
+  branchedFromTitle?: string | null
+  branchedFromMessageId?: string | null
+  branches?: ThreadBranchLink[] | null
+  pinnedAt?: string | null
 }
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }

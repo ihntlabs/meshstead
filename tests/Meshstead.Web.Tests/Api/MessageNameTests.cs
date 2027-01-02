@@ -25,6 +25,8 @@ public class MessageNameTests
     [InlineData(typeof(Meshstead.Web.Chat.EngagementChanged), "meshstead.thread.engagement-changed.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.LifecycleNotice), "meshstead.lifecycle.notice.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.StandingApprovalTakenBackNotice), "meshstead.standing-approval.taken-back.v1")]
+    [InlineData(typeof(Meshstead.Web.Chat.BroadcastMessageSuperseded), "meshstead.message.superseded.v1")]
+    [InlineData(typeof(Meshstead.Web.Chat.DeleteOrphanThreadBlobs), "meshstead.chat.delete-orphan-thread-blobs.v1")]
     [InlineData(typeof(SettleCheckpoint), "meshstead.turn.settle-checkpoint.v1")]
     [InlineData(typeof(Meshstead.Skills.ReviewSkills), "meshstead.skills.review.v1")]
     [InlineData(typeof(JobsTick), "meshstead.job.tick.v1")]
