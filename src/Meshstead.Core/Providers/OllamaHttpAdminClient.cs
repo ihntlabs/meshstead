@@ -15,6 +15,7 @@ public sealed class OllamaHttpAdminClient : IOllamaAdminClient
     public const int MaxTagsResponseBytes = 1024 * 1024;
     public const int MaxErrorResponseBytes = 16 * 1024;
     public const int MaxNdjsonLineBytes = 16 * 1024;
+    public const int MaxTrackedLayers = 256;
     public static readonly TimeSpan DefaultListTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan DefaultDeleteTimeout = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan DefaultStreamIdleTimeout = TimeSpan.FromMinutes(5);
@@ -353,8 +354,12 @@ public sealed class OllamaHttpAdminClient : IOllamaAdminClient
 
             if (digestKey is not null && total is > 0)
             {
-                var clampedCompleted = Math.Clamp(completed ?? 0L, 0L, total.Value);
-                layers[digestKey] = (clampedCompleted, total.Value);
+                if (layers.ContainsKey(digestKey) || layers.Count < MaxTrackedLayers)
+                {
+                    var clampedCompleted = Math.Clamp(completed ?? 0L, 0L, total.Value);
+                    layers[digestKey] = (clampedCompleted, total.Value);
+                }
+
                 (completedBytes, totalBytes, percent) = ComputeTotals(layers);
             }
             else if (layers.Count > 0 && IsPostDownloadPhase(status))
@@ -426,10 +431,10 @@ public sealed class OllamaHttpAdminClient : IOllamaAdminClient
                 if (item.ValueKind != JsonValueKind.Object)
                     continue;
 
-                var name = TryGetString(item, "name")?.Trim();
-                if (string.IsNullOrWhiteSpace(name))
-                    name = TryGetString(item, "model")?.Trim();
-                if (string.IsNullOrWhiteSpace(name))
+                var name = OllamaTextSanitizer.SanitizeDetail(TryGetString(item, "name"), OllamaModelName.MaxModelLength);
+                if (name is null)
+                    name = OllamaTextSanitizer.SanitizeDetail(TryGetString(item, "model"), OllamaModelName.MaxModelLength);
+                if (name is null)
                     continue;
 
                 var size = Math.Max(0L, TryGetInt64(item, "size") ?? 0L);
@@ -551,11 +556,21 @@ public sealed class OllamaHttpAdminClient : IOllamaAdminClient
             return true;
 
         var trimmed = apiKey.Trim();
-        if (trimmed.Contains('\r') || trimmed.Contains('\n'))
-            return false;
+        foreach (var c in trimmed)
+        {
+            if (char.IsControl(c) || char.IsWhiteSpace(c))
+                return false;
+        }
 
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", trimmed);
-        return true;
+        try
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", trimmed);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private static OllamaConnectionRefusedException? FindRefused(Exception ex)

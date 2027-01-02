@@ -28,6 +28,11 @@ public sealed class OllamaStreamIdleTimeoutException()
 
 public interface IOllamaTransport
 {
+    /// <summary>
+    /// Returns the shared <see cref="HttpMessageInvoker"/> owned by this transport (callers must not dispose it).
+    /// Implementations must return a non-buffering invoker (not a default-buffering <see cref="HttpClient"/>)
+    /// so <c>POST /api/pull</c> NDJSON frames stream incrementally with caller-managed timeouts.
+    /// </summary>
     HttpMessageInvoker Create();
 }
 

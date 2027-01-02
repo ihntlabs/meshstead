@@ -60,6 +60,64 @@ public class OllamaHttpAdminClientTests
         }
     }
 
+    private sealed class GatedNdjsonStream(byte[] firstFrame, byte[] finalFrame, Task release) : Stream
+    {
+        private int _stage;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_stage == 0)
+            {
+                _stage = 1;
+                firstFrame.CopyTo(buffer);
+                return firstFrame.Length;
+            }
+
+            if (_stage == 1)
+            {
+                await release.WaitAsync(cancellationToken);
+                _stage = 2;
+                finalFrame.CopyTo(buffer);
+                return finalFrame.Length;
+            }
+
+            return 0;
+        }
+    }
+
+    private sealed class ThrowingReadContent(long declaredLength) : HttpContent
+    {
+        public bool ReadAttempted { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            ReadAttempted = true;
+            throw new InvalidOperationException("Body stream should not be read when Content-Length exceeds limit.");
+        }
+
+        protected override Task<Stream> CreateContentReadStreamAsync()
+        {
+            ReadAttempted = true;
+            throw new InvalidOperationException("Body stream should not be read when Content-Length exceeds limit.");
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = declaredLength;
+            return true;
+        }
+    }
+
     [Fact]
     public void sanitizer_scrubs_before_truncation_and_strips_control_and_html()
     {
@@ -388,5 +446,148 @@ public class OllamaHttpAdminClientTests
 
         using var doc = JsonDocument.Parse(seenBody!);
         doc.RootElement.GetProperty("model").GetString().ShouldBe("llama3.2");
+    }
+
+    [Fact]
+    public async Task pull_invokes_on_progress_before_stream_body_completes()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstFrameSeen = new TaskCompletionSource<OllamaPullProgressUpdate>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = Encoding.UTF8.GetBytes("""{"status":"downloading sha256:aaa","digest":"sha256:aaa","completed":25,"total":100}""" + "\n");
+        var final = Encoding.UTF8.GetBytes("""{"status":"success"}""" + "\n");
+
+        using var transport = new StubTransport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new GatedNdjsonStream(first, final, gate.Task)),
+        }));
+
+        var client = new OllamaHttpAdminClient(transport);
+        var pullTask = client.PullModelAsync(
+            BaseUri,
+            null,
+            "llama3.2:3b",
+            (update, _) =>
+            {
+                firstFrameSeen.TrySetResult(update);
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        var seen = await firstFrameSeen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        seen.Percent.ShouldBe(25);
+        pullTask.IsCompleted.ShouldBeFalse();
+
+        gate.SetResult();
+        var result = await pullTask.WaitAsync(TimeSpan.FromSeconds(5));
+        result.Succeeded.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task list_models_rejects_oversized_content_length_without_reading_body_stream()
+    {
+        var content = new ThrowingReadContent(OllamaHttpAdminClient.MaxTagsResponseBytes + 1L);
+        using var transport = new StubTransport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = content,
+        }));
+
+        var result = await new OllamaHttpAdminClient(transport).ListModelsAsync(BaseUri, null, CancellationToken.None);
+
+        result.Status.ShouldBe(OllamaCatalogStatus.NotOllama);
+        content.ReadAttempted.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("bad\0key")]
+    [InlineData("bad\x1bkey")]
+    [InlineData("bad\tkey")]
+    [InlineData("bad key")]
+    [InlineData("bad\u00A0key")]
+    public async Task non_crlf_control_or_whitespace_api_key_returns_misconfigured_without_sending(string badKey)
+    {
+        var sends = 0;
+        using var transport = new StubTransport((_, _) =>
+        {
+            sends++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+
+        var client = new OllamaHttpAdminClient(transport);
+        var listRes = await client.ListModelsAsync(BaseUri, badKey, CancellationToken.None);
+        var pullRes = await client.PullModelAsync(BaseUri, badKey, "m:latest", (_, _) => Task.CompletedTask, CancellationToken.None);
+        var delRes = await client.DeleteModelAsync(BaseUri, badKey, "m", CancellationToken.None);
+
+        listRes.Status.ShouldBe(OllamaCatalogStatus.Misconfigured);
+        pullRes.Succeeded.ShouldBeFalse();
+        pullRes.Error.ShouldBe("The provider API key contains invalid header characters.");
+        delRes.Outcome.ShouldBe(OllamaDeleteOutcome.Failed);
+        delRes.Error.ShouldBe("The provider API key contains invalid header characters.");
+        sends.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task pull_caps_tracked_layers_at_256_while_still_updating_existing_layers()
+    {
+        var lines = new List<string>();
+        lines.Add("""{"status":"downloading","digest":"sha256:000","completed":5,"total":10}""");
+        for (var i = 1; i <= OllamaHttpAdminClient.MaxTrackedLayers + 20; i++)
+        {
+            lines.Add($$"""{"status":"downloading","digest":"sha256:{{i:D3}}","completed":10,"total":10}""");
+        }
+        // Update already-tracked layer 0 after cap is reached.
+        lines.Add("""{"status":"downloading","digest":"sha256:000","completed":10,"total":10}""");
+        lines.Add("""{"status":"success"}""");
+
+        var payload = string.Join('\n', lines) + "\n";
+        using var transport = new StubTransport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(payload, Encoding.UTF8, "application/x-ndjson"),
+        }));
+
+        OllamaPullProgressUpdate? last = null;
+        var result = await new OllamaHttpAdminClient(transport).PullModelAsync(
+            BaseUri,
+            null,
+            "m:latest",
+            (u, _) => { last = u; return Task.CompletedTask; },
+            CancellationToken.None);
+
+        result.Succeeded.ShouldBeTrue();
+        last.ShouldNotBeNull();
+        last!.TotalBytes.ShouldBe(OllamaHttpAdminClient.MaxTrackedLayers * 10L);
+        last.CompletedBytes.ShouldBe(OllamaHttpAdminClient.MaxTrackedLayers * 10L);
+        last.Percent.ShouldBe(100);
+    }
+
+    [Fact]
+    public async Task list_models_sanitizes_and_caps_hostile_model_names()
+    {
+        var longName = new string('m', 350);
+        var json = $$"""
+            {
+              "models": [
+                { "name": "evil\u202E\u0007name\n:latest", "size": 10 },
+                { "name": "\u202E\u200B", "model": "fallback\u200B:1b", "size": 10 },
+                { "name": "\u202E\u200B", "size": 10 },
+                { "name": "{{longName}}", "size": 10 }
+              ]
+            }
+            """;
+
+        using var transport = new StubTransport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        }));
+
+        var result = await new OllamaHttpAdminClient(transport).ListModelsAsync(BaseUri, null, CancellationToken.None);
+
+        result.Status.ShouldBe(OllamaCatalogStatus.Ok);
+        result.Models.Count.ShouldBe(3);
+        result.Models.Select(m => m.Model).ShouldBe(
+        [
+            "evil name :latest",
+            "fallback:1b",
+            new string('m', OllamaModelName.MaxModelLength),
+        ]);
     }
 }
