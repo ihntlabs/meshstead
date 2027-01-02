@@ -1,6 +1,6 @@
 # Audit Findings & Hardening Tracker
 
-Last updated: `2026-12-29`
+Last updated: `2027-01-01`
 
 This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
 
@@ -13,7 +13,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 12 | 0 | 12 |
 | Deletion Management (`D1`-`D12`) | 13 | 0 | 13 |
-| Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
+| Product & Industry Gaps (`G1`-`G12`) | 1 | 11 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #454 / #455:** Org migration to `ihntlabs/meshstead`, `ubuntu-latest` CI runners.
@@ -156,7 +156,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [ ] **G3:** Supported backup script path for the default quickstart install.
 - [ ] **G4:** Chat import from other products (e.g. ChatGPT export).
 - [ ] **G5:** Optional TOTP second factor for password accounts.
-- [ ] **G6:** Per-person pinning, folders, or tags for rooms and threads.
+- [x] **G6:** Added per-person room and thread pinning and flat room folders backed by `PersonChatOrganization` (`Id == PersonId`, `.Index(o => o.OrgId).UseOptimisticConcurrency(true)`, registered in `PersonDataCatalog` with `EraseOwned` and `IncludeInPersonalExport: true`, zero migration). Added 10 single-endpoint Wolverine A-Frame classes across `ChatFoldersEndpoints.cs`, `RoomOrganizationEndpoints.cs`, and `ThreadPinEndpoints.cs` (`GET/POST /api/me/chat-folders`, `PUT/DELETE /api/me/chat-folders/{folderId}`, `PUT/DELETE /api/rooms/{roomId}/{pin,folder}`, `PUT/DELETE /api/threads/{threadId}/pin`) with Wall-1 `MemberAsync`/`MemberOfThreadAsync` checks before `Validate`, archived-inclusive live sets and caps, lazy stale-ID pruning, deterministic `CallerLiveThreads.IsMainThread`, `ErasePersonHandler` cleanup, and `preferences/chat-organization.json` export in `PersonalDataExport`. Enriched `MeResponse`, `RoomView`, and `ThreadView` without extra sidebar round trips (`loadDirectory()` stays 3 GETs and guards mutations across person switches via `resetEpoch`). Updated the Vue 3.5 sidebar with `RoomListItem.vue`, `RoomFolderSection.vue`, `RoomFolderDialog.vue`, `RoomFolderMoveDialog.vue`, `NewDirectMessageDialog.vue`, `useRoomMenuActions.ts`, `Pinned`/`Recent` groups in `ThreadList.vue`, archived cleanup in `RoomMenu.vue`, Quick Jump folder/pinned matching, collapse persistence with live unread badges, and touch-safe `pointer-coarse:opacity-100` `44px` controls with zero nested flyouts. *Notes / scope:* tags and nested folders are intentionally omitted; archived pinned rooms remain counted toward pin caps until unpinned from `RoomMenu`.
 - [ ] **G7:** Expiring, revocable read-only share links (off by default, admin-controlled).
 - [ ] **G8:** Side-by-side model comparison view (run one prompt across two agents).
 - [ ] **G9:** Optional per-room chat retention policy ("delete after N days").
