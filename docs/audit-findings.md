@@ -1,6 +1,6 @@
 # Audit Findings & Hardening Tracker
 
-Last updated: `2026-12-29`
+Last updated: `2027-01-02`
 
 This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
 
@@ -13,7 +13,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 12 | 0 | 12 |
 | Deletion Management (`D1`-`D12`) | 13 | 0 | 13 |
-| Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
+| Product & Industry Gaps (`G1`-`G12`) | 1 | 11 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #454 / #455:** Org migration to `ihntlabs/meshstead`, `ubuntu-latest` CI runners.
@@ -161,5 +161,5 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [ ] **G8:** Side-by-side model comparison view (run one prompt across two agents).
 - [ ] **G9:** Optional per-room chat retention policy ("delete after N days").
 - [ ] **G10:** Member self-service usage view (monthly spend vs personal cap).
-- [ ] **G11:** Local model management UI (pull/remove Ollama models with progress).
+- [x] **G11:** Added local Ollama model management UI under Admin -> Agents & Models -> Providers with durable background pulls, live progress, cancellation, safe deletion, and SSRF protection (zero migration). Added `OllamaContracts.cs`, `OllamaModelName.cs` (strict validation blocking `..`, custom OCI registries, and control/bidi chars while folding `hf.co`/`huggingface.co` and producing collision-free length-prefixed `ActiveKey`), `OllamaEndpointUrl.cs` (subpath-preserving URL joining and hosted-preset rejection), `OllamaModelPull.cs` (optimistic concurrency, computed unique active index, registered in `PersonDataCatalog` as `KeepAuditOrUsage`), `OllamaPullCancellationRegistry.cs` (TTL cancellation-intent map and disposal-safe provider cancellation), `OllamaHttpAdminClient.cs` (streaming NDJSON over non-buffering `HttpMessageInvoker`, 1 MiB `/api/tags` cap, 16 KiB line cap, 256-layer cap, Bearer auth header validation, scrub-before-truncate sanitization), `RunOllamaModelPull` (`meshstead.providers.run-ollama-pull.v1`), and `GuardedOllamaTransport.cs` (`AdminGuardedConnector` DNS pinning). Added 5 admin-only A-Frame endpoints (`GET .../ollama/models`, `DELETE .../ollama/models`, `GET .../ollama/pulls`, `POST .../ollama/pulls`, `DELETE .../ollama/pulls/{pullId:guid}`) with org-aware `OllamaProviderAccess`, identity-only cancel/list-pulls so stuck pulls can always be cancelled, atomic 3-per-org active pull cap via `pg_advisory_xact_lock`, stale active auto-reclaim (`> 135m`), durable `"ollama-pulls"` queue (`MaximumParallelMessages(3)`, `StepTimeoutPolicy(7260)`), separated cancellation paths (`ApplicationStopping` redelivery vs user cancel, 5m idle, 2h max duration, unexpected-exception finisher), `DeleteProvider` pull cancellation, `SweepExpiredRecordsHandler` pruning (7d terminal / 6h abandoned active), and `OrgAuditKind` `23`-`25`. Added lazy-loaded `OllamaModelsDialog.vue`, `OllamaPullProgressRow.vue`, `useOllamaModels.ts`, `useChatGptSignIn.ts`, `ollamaApi.ts`, shared `keys.providers.models(provider)` across `useAgents.ts` and `OrgSettingsTab.vue`, `<ConfirmDialog>` blast-radius warning naming referencing active agents and capabilities (`Skill review model`, `Semantic embeddings`), `AuditLogTab` labels, and `>= 44px` coarse-pointer mobile controls. *Notes / scope:* custom third-party OCI registry hostnames in model tags are blocked by default to prevent secondary SSRF via the Ollama daemon; deleting a model warns rather than hard-blocking or mutating agents; external `/api/delete` runs outside the Postgres transaction before committing `OrgAuditKind.OllamaModelRemoved`.
 - [ ] **G12:** SCIM or LDAP provisioning (after `S14`).
