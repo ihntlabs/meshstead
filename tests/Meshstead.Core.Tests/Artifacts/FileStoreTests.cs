@@ -234,6 +234,68 @@ public sealed class FileStoreTests : IDisposable
         ex.Message.ShouldContain(setting);
     }
 
+    [Fact]
+    public async Task orphan_candidate_scan_returns_empty_when_root_missing()
+    {
+        var result = await _store.ListOrphanCandidateThreadsAsync(DateTimeOffset.UtcNow, CancellationToken.None);
+        result.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task orphan_candidate_scan_filters_by_guid_name_and_cutoff()
+    {
+        var oldThread = Guid.NewGuid();
+        var freshThread = Guid.NewGuid();
+        var oldDir = ThreadFolder(oldThread);
+        var freshDir = ThreadFolder(freshThread);
+        var junkDir = Path.Combine(_root, "not-a-guid");
+        Directory.CreateDirectory(oldDir);
+        Directory.CreateDirectory(freshDir);
+        Directory.CreateDirectory(junkDir);
+
+        var cutoff = DateTimeOffset.UtcNow.AddHours(-1);
+        Directory.SetLastWriteTimeUtc(oldDir, cutoff.AddMinutes(-10).UtcDateTime);
+        Directory.SetLastWriteTimeUtc(junkDir, cutoff.AddMinutes(-10).UtcDateTime);
+        Directory.SetLastWriteTimeUtc(freshDir, cutoff.AddMinutes(10).UtcDateTime);
+
+        var result = await _store.ListOrphanCandidateThreadsAsync(cutoff, CancellationToken.None);
+        result.ShouldBe([oldThread]);
+    }
+
+    [Fact]
+    public async Task orphan_candidate_scan_caps_at_200_entries()
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddHours(-1);
+        var oldTime = cutoff.AddMinutes(-10).UtcDateTime;
+        for (var i = 0; i < 205; i++)
+        {
+            var dir = ThreadFolder(Guid.NewGuid());
+            Directory.CreateDirectory(dir);
+            Directory.SetLastWriteTimeUtc(dir, oldTime);
+        }
+
+        var result = await _store.ListOrphanCandidateThreadsAsync(cutoff, CancellationToken.None);
+        result.Count.ShouldBe(200);
+    }
+
+    [Fact]
+    public async Task artifact_file_store_default_orphan_scan_returns_empty()
+    {
+        IArtifactFileStore store = new StubArtifactFileStore();
+        var result = await store.ListOrphanCandidateThreadsAsync(DateTimeOffset.UtcNow, CancellationToken.None);
+        result.ShouldBeEmpty();
+    }
+
+    private sealed class StubArtifactFileStore : IArtifactFileStore
+    {
+        public Task<StoredFile?> WriteAsync(Guid threadId, string artifactId, Stream source, long maxBytes, CancellationToken ct) =>
+            Task.FromResult<StoredFile?>(null);
+        public Task<Stream?> OpenReadAsync(Guid threadId, string artifactId, CancellationToken ct) =>
+            Task.FromResult<Stream?>(null);
+        public Task DeleteAsync(Guid threadId, string artifactId) => Task.CompletedTask;
+        public Task DeleteThreadAsync(Guid threadId) => Task.CompletedTask;
+    }
+
     /// <summary>Gives one chunk, then waits (signalling that it is waiting) until the read is cancelled.</summary>
     private sealed class StallingStream(int firstChunk) : Stream
     {

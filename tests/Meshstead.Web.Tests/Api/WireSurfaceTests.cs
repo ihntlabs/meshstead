@@ -52,7 +52,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     public enum Route
     {
         PutName, PutAgents, PutOwner, PutPeople, PutOpenToOrg, PutAllowMemberYolo, PostArchive, PostRestore, DeleteRoom,
-        PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PutHidden, DeleteHidden, DeleteThread,
+        PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PostBranchThread, PostRegenerateTurn, PostEditAndResend, PutHidden, DeleteHidden, DeleteThread,
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
         GetMailCalConfigRequests, PostMailCalConfigRequestCancel, GetEgressApprovals, PostEgressApprovalDecide,
         GetBrowserSession, PostSaveBrowserSession, PostStartBrowserRecording, PostStopBrowserRecording,
@@ -65,7 +65,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PutOpenToOrg, Route.PutAllowMemberYolo, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
 
     private static readonly Route[] MemberWrites =
-        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PostStopTurn, Route.PostRetryTurn, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
+        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PostStopTurn, Route.PostRetryTurn, Route.PostBranchThread, Route.PostRegenerateTurn, Route.PostEditAndResend, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
 
     public static TheoryData<Route, Caller, int> Refusals()
     {
@@ -130,6 +130,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
             case Route.PostStopTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/stop"); break;
             case Route.PostRetryTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/retry"); break;
+            case Route.PostBranchThread: s.Post.Json(new { messageId = Guid.NewGuid(), title = new string('t', 201) }).ToUrl($"/api/threads/{thread}/branch"); break;
+            case Route.PostRegenerateTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/regenerate"); break;
+            case Route.PostEditAndResend: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages/{Guid.NewGuid()}/resend"); break;
             case Route.GetRunningTurns: s.Get.Url($"/api/threads/{thread}/turns/running"); break;
             case Route.GetThreadActivity: s.Get.Url($"/api/threads/{thread}/activity"); break;
             case Route.GetMailCalConfigRequests: s.Get.Url($"/api/threads/{thread}/mail-cal-config-requests"); break;

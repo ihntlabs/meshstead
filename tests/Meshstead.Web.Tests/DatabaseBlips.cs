@@ -84,4 +84,19 @@ public sealed class BlippingConversationReader(MartenConversationReader inner, D
 
     public Task<IReadOnlyList<ConversationSearchHit>> SearchAsync(ConversationSearchOptions options, IReadOnlySet<PersonId> audience,
         OrgSnapshot org, CancellationToken ct) => inner.SearchAsync(options, audience, org, ct);
+
+    public Task<IReadOnlyList<MessageRecord>> ReadRegeneratedAttemptsAsync(ThreadId thread, IReadOnlyCollection<Guid> triggerMessageIds,
+        IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct) =>
+        inner.ReadRegeneratedAttemptsAsync(thread, triggerMessageIds, audience, org, ct);
+
+    public Task<IReadOnlyList<TailMessageShape>> ReadTailShapeAsync(ThreadId thread, long afterVersion, CancellationToken ct) =>
+        inner.ReadTailShapeAsync(thread, afterVersion, ct);
+
+    public Task<IReadOnlyList<AttemptRetirementTarget>> ReadAttemptGroupForRetirementAsync(ThreadId thread, Guid triggerMessageId,
+        string? onlyAgentAuthorId, CancellationToken ct) =>
+        inner.ReadAttemptGroupForRetirementAsync(thread, triggerMessageId, onlyAgentAuthorId, ct);
+
+    public Task<BranchHistorySlice> ReadBranchSliceAsync(ThreadId thread, RoomId room, long upToVersionInclusive,
+        IReadOnlySet<PersonId> audience, OrgSnapshot org, int maxMessages, CancellationToken ct) =>
+        inner.ReadBranchSliceAsync(thread, room, upToVersionInclusive, audience, org, maxMessages, ct);
 }

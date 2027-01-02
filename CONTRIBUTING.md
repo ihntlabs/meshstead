@@ -57,6 +57,8 @@ pnpm -C web build
 
 ```bash
 bash tests/deploy/backup_retention_test.sh
+bash tests/deploy/quickstart_backup_test.sh
+bash tests/deploy/keys_test.sh
 ```
 
 ## Pull Request Conventions

@@ -39,7 +39,7 @@ public static class RedactMessageHandler
         var events = await query.Events.QueryAllRawEvents()
             .Where(e => e.MaybeArchived()
                 && e.StreamId == cmd.ThreadId
-                && e.EventTypesAre(typeof(MessagePosted), typeof(MessageEdited), typeof(MessageDeleted)))
+                && e.EventTypesAre(typeof(MessagePosted), typeof(MessageEdited), typeof(MessageDeleted), typeof(MessageSuperseded)))
             .OrderBy(e => e.Version)
             .ToListAsync(ct);
 

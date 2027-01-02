@@ -23,6 +23,14 @@ public sealed class ConversationThread
     public string? ContinuedToTitle { get; set; }
     /// <summary>When this thread was continued into a linked fresh thread.</summary>
     public DateTimeOffset? ContinuedAt { get; set; }
+    /// <summary>Source thread this thread was branched from, if any.</summary>
+    public Guid? BranchedFromThreadId { get; set; }
+    /// <summary>Title of the source thread when this branch was created.</summary>
+    public string? BranchedFromTitle { get; set; }
+    /// <summary>Message in the source thread from which this branch diverged (for mid-thread Edit &amp; resend, the original message id on the parent stream).</summary>
+    public Guid? BranchedFromMessageId { get; set; }
+    /// <summary>Child branches created from messages in this thread, oldest first. Filtered against live non-closed, non-hidden threads at read time in ListThreadsEndpoint.</summary>
+    public List<ThreadBranchEntry> Branches { get; set; } = [];
     /// <summary>Number of times this thread has been compacted (<see cref="ThreadCompacted"/>).</summary>
     public int CompactionCount { get; set; }
     /// <summary>When the thread was closed (deleted); null while it is open.</summary>
@@ -54,6 +62,12 @@ public sealed class ConversationThread
     public Dictionary<string, Guid> LastQueued { get; set; } = [];
     /// <summary>Queued <see cref="TurnMode.Required"/> turns still in Wolverine's outbox before <see cref="TurnWaiting"/> or <see cref="TurnStarted"/> is appended, keyed by turn id.</summary>
     public Dictionary<Guid, string> PendingRequiredTurns { get; set; } = [];
+    /// <summary>All queued turns (both <see cref="TurnMode.Required"/> and debounced <see cref="TurnMode.Optional"/>) awaiting start/skip, keyed by turn id. Note: <see cref="PendingRequiredTurns"/> stays Required-only for agent-hop deduplication and existing unit tests.</summary>
+    public Dictionary<Guid, string> PendingTurns { get; set; } = [];
+    /// <summary>Finished turns superseded by Regenerate, Retry, Escalate, Edit &amp; resend, or DeleteMessage; excluded from <see cref="MartenConversationReader.ReadContextAsync"/> step queries and <c>DownloadZip</c> exports.</summary>
+    public HashSet<Guid> SupersededTurns { get; set; } = [];
+    /// <summary>Subset of <see cref="SupersededTurns"/> retired via <see cref="SupersedeKind.EditResend"/> (Edit &amp; resend or DeleteMessage); also excluded from live <see cref="Artifacts.ChatArtifactStore"/> and <c>TurnPartAdded</c> endpoints.</summary>
+    public HashSet<Guid> RetiredTurns { get; set; } = [];
     /// <summary>Tool calls waiting on a person, keyed <see cref="TurnStepRecord.CallKey"/>; they leave when decided or when their turn ends.</summary>
     public Dictionary<string, PendingApproval> PendingApprovals { get; set; } = [];
     /// <summary>Turns waiting for the thread, in arrival order; the first is handed the thread when it frees.</summary>
@@ -126,6 +140,18 @@ public sealed class ConversationThread
         || PendingApprovals.Values.Any(p => string.Equals(p.Agent, agent, StringComparison.Ordinal))
         || Waiting.Any(w => w.Resume && string.Equals(w.Agent, agent, StringComparison.Ordinal));
 
+    /// <summary>
+    /// True when any turn is queued (Required or Optional debounce), waiting for the thread lock, parked on approval,
+    /// or actively running (with <paramref name="activeTurnExpired"/> false when the caller checked <c>TurnLease.End</c>).
+    /// </summary>
+    public bool HasInFlightTurn(bool activeTurnExpired = false) =>
+        (ActiveTurn is not null && !activeTurnExpired)
+        || ParkedTurns.Count > 0
+        || PendingApprovals.Count > 0
+        || Waiting.Count > 0
+        || PendingTurns.Count > 0
+        || PendingRequiredTurns.Count > 0;
+
     public static ConversationThread Create(IEvent<ThreadStarted> e) => new()
     {
         Id = e.Data.ThreadId,
@@ -136,7 +162,23 @@ public sealed class ConversationThread
         StartedBy = e.Data.StartedBy,
         ContinuedFromThreadId = e.Data.ContinuedFromThreadId,
         ContinuedFromTitle = e.Data.ContinuedFromTitle,
+        BranchedFromThreadId = e.Data.BranchedFromThreadId,
+        BranchedFromTitle = e.Data.BranchedFromTitle,
+        BranchedFromMessageId = e.Data.BranchedFromMessageId,
     };
+
+    public void Apply(ThreadBranched e)
+    {
+        if (Branches.Any(b => b.BranchThreadId == e.BranchThreadId)) return;
+        Branches.Add(new ThreadBranchEntry(e.BranchThreadId, e.BranchTitle, e.SourceMessageId, e.At));
+    }
+
+    public void Apply(TurnSuperseded e)
+    {
+        SupersededTurns.Add(e.TurnId);
+        if (e.Kind == SupersedeKind.EditResend)
+            RetiredTurns.Add(e.TurnId);
+    }
 
     public void Apply(ThreadContinued e)
     {
@@ -171,6 +213,7 @@ public sealed class ConversationThread
         ParkedTurns.Remove(e.TurnId);
         StopWaiting(e.TurnId);
         PendingRequiredTurns.Remove(e.TurnId);
+        PendingTurns.Remove(e.TurnId);
     }
     public void Apply(TurnCompleted e) => End(e.TurnId);
     public void Apply(TurnFailed e) => End(e.TurnId);
@@ -179,6 +222,7 @@ public sealed class ConversationThread
     {
         StopWaiting(e.TurnId);
         PendingRequiredTurns.Remove(e.TurnId);
+        PendingTurns.Remove(e.TurnId);
     }
 
     public void Apply(TurnWaiting e)
@@ -289,6 +333,7 @@ public sealed class ConversationThread
         StoppedTurns.Remove(turnId);
         StopWaiting(turnId);
         PendingRequiredTurns.Remove(turnId);
+        PendingTurns.Remove(turnId);
         foreach (var key in PendingApprovals.Where(p => p.Value.TurnId == turnId).Select(p => p.Key).ToList())
             PendingApprovals.Remove(key);
         if (!string.IsNullOrEmpty(agent)
@@ -316,6 +361,7 @@ public sealed class ConversationThread
     public void Apply(TurnQueued e)
     {
         LastQueued[e.Agent] = e.TriggerMessageId;
+        PendingTurns[e.TurnId] = e.Agent;
         if (e.Mode == TurnMode.Required) PendingRequiredTurns[e.TurnId] = e.Agent;
     }
 
@@ -416,6 +462,9 @@ public sealed class PendingApproval
         TurnLabel = e.TurnLabel,
     };
 }
+
+/// <summary>A linked child branch created from <see cref="SourceMessageId"/> on this thread.</summary>
+public sealed record ThreadBranchEntry(Guid BranchThreadId, string Title, Guid SourceMessageId, DateTimeOffset At);
 
 public sealed class Engagement
 {

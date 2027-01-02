@@ -101,6 +101,8 @@ public sealed class TurnRecord
     public bool ChecklistTouched { get; set; }
     /// <summary>Internal/diagnostic failure reason recorded by <see cref="TurnFailed"/> (e.g. <c>spend_cap:...</c>); never exposed on member-facing chat DTOs.</summary>
     public string? FailureReason { get; set; }
+    /// <summary>When this turn was superseded by Regenerate, Retry, Escalate, Edit &amp; resend, or DeleteMessage; null while current.</summary>
+    public DateTimeOffset? SupersededAt { get; set; }
 }
 
 /// <summary>A mid-turn steering note sent by a person (<see cref="TurnSteered"/>).</summary>
@@ -293,6 +295,9 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.Checklist = [.. cl.Tasks];
                 snapshot.ChecklistTouched = true;
                 snapshot.LastActivityAt = cl.At;
+                break;
+            case TurnSuperseded sup:
+                snapshot.SupersededAt ??= sup.SupersededAt;
                 break;
         }
 
