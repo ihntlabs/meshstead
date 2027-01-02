@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
@@ -504,32 +505,84 @@ public class ChatOrganizationTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await SeedAsync();
         await CreateFolderAsync(w.Alice, "Initial");
 
-        await using var s1 = f.Host.DocumentStore().LightweightSession();
-        await using var s2 = f.Host.DocumentStore().LightweightSession();
-        var doc1 = (await s1.LoadAsync<PersonChatOrganization>(w.Alice))!;
-        var doc2 = (await s2.LoadAsync<PersonChatOrganization>(w.Alice))!;
-
-        doc1.Folders.Add(new PersonRoomFolder { Id = Guid.NewGuid(), Name = "A", CreatedAt = DateTimeOffset.UtcNow });
-        s1.Update(doc1);
-        await s1.SaveChangesAsync();
-
-        doc2.Folders.Add(new PersonRoomFolder { Id = Guid.NewGuid(), Name = "B", CreatedAt = DateTimeOffset.UtcNow });
-        s2.Update(doc2);
-        await Should.ThrowAsync<JasperFx.ConcurrencyException>(() => s2.SaveChangesAsync());
-
-        // Also verify parallel HTTP writes never answer 500 (either 204/201 or 409).
-        var bobRooms = new List<Guid>();
-        for (var i = 0; i < 4; i++)
-            bobRooms.Add(await f.CreateSharedRoomAsync(w.Bob, $"Race Room {i}", [], ["jules"]));
-
-        var tasks = bobRooms.Select(r => f.Host.Scenario(s =>
+        // (a) Concurrent UPDATE race -> deterministic JasperFx.ConcurrencyException -> HTTP 409.
+        var updateHold = f.CommitFailure.HoldNextCommit(
+            u => u.UpdatesFor<PersonChatOrganization>().Any(d => d.Id == w.Alice));
+        Task<Alba.IScenarioResult> losingUpdate;
+        try
         {
-            s.AsPerson(w.Bob);
-            s.Put.Url($"/api/rooms/{r}/pin");
-            s.IgnoreStatusCode();
-        }));
-        var results = await Task.WhenAll(tasks);
-        foreach (var res in results)
-            res.Context.Response.StatusCode.ShouldBeOneOf((int)HttpStatusCode.NoContent, (int)HttpStatusCode.Conflict);
+            losingUpdate = f.Host.Scenario(s =>
+            {
+                s.AsPerson(w.Alice);
+                s.Post.Json(new { name = "Losing" }).ToUrl("/api/me/chat-folders");
+                s.IgnoreStatusCode();
+            });
+            await updateHold.Reached;
+
+            await using var winnerSession = f.Host.DocumentStore().LightweightSession();
+            var aliceDoc = (await winnerSession.LoadAsync<PersonChatOrganization>(w.Alice))!;
+            aliceDoc.Folders.Add(new PersonRoomFolder { Id = Guid.NewGuid(), Name = "Winning", CreatedAt = DateTimeOffset.UtcNow });
+            winnerSession.Update(aliceDoc);
+            await winnerSession.SaveChangesAsync();
+        }
+        finally
+        {
+            updateHold.Release();
+        }
+
+        var updateResult = await losingUpdate;
+        updateResult.Context.Response.StatusCode.ShouldBe((int)HttpStatusCode.Conflict);
+        updateResult.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        using (var body = JsonDocument.Parse(await updateResult.ReadAsTextAsync()))
+        {
+            body.RootElement.GetProperty("title").GetString().ShouldBe("Conflict");
+            body.RootElement.GetProperty("detail").GetString().ShouldBe(Refusals.ConcurrencyConflictDetail);
+        }
+
+        await using (var qAlice = f.Query())
+        {
+            var names = (await qAlice.LoadAsync<PersonChatOrganization>(w.Alice))!.Folders.Select(x => x.Name).ToList();
+            names.ShouldBe(["Initial", "Winning"]);
+        }
+
+        // (b) First-write INSERT race -> deterministic DocumentAlreadyExistsException -> HTTP 409.
+        var insertHold = f.CommitFailure.HoldNextCommit(
+            u => u.InsertsFor<PersonChatOrganization>().Any(d => d.Id == w.Bob));
+        Task<Alba.IScenarioResult> losingInsert;
+        try
+        {
+            losingInsert = f.Host.Scenario(s =>
+            {
+                s.AsPerson(w.Bob);
+                s.Put.Url($"/api/rooms/{w.Shared}/pin");
+                s.IgnoreStatusCode();
+            });
+            await insertHold.Reached;
+
+            await using var winnerSession = f.Host.DocumentStore().LightweightSession();
+            var bobDoc = PersonChatOrganization.Create(w.Bob, w.OrgId, DateTimeOffset.UtcNow);
+            bobDoc.PinnedRooms[w.Direct] = DateTimeOffset.UtcNow;
+            winnerSession.Insert(bobDoc);
+            await winnerSession.SaveChangesAsync();
+        }
+        finally
+        {
+            insertHold.Release();
+        }
+
+        var insertResult = await losingInsert;
+        insertResult.Context.Response.StatusCode.ShouldBe((int)HttpStatusCode.Conflict);
+        insertResult.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        using (var body = JsonDocument.Parse(await insertResult.ReadAsTextAsync()))
+        {
+            body.RootElement.GetProperty("title").GetString().ShouldBe("Conflict");
+            body.RootElement.GetProperty("detail").GetString().ShouldBe(Refusals.ConcurrencyConflictDetail);
+        }
+
+        await using (var qBob = f.Query())
+        {
+            var bobAfter = (await qBob.LoadAsync<PersonChatOrganization>(w.Bob))!;
+            bobAfter.PinnedRooms.Keys.ShouldBe([w.Direct]);
+        }
     }
 }
