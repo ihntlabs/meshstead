@@ -155,6 +155,7 @@ describe('Message editing & KLIPY GIFs', () => {
     const wrapper = mount(MessageView, {
       props: { message: msg, mine: true, canDelete: true },
     })
+    await wrapper.find('[data-more-actions]').trigger('click')
     await wrapper.find('[data-delete-message]').trigger('click')
     expect(wrapper.find('[data-confirm-delete]').exists()).toBe(true)
 
@@ -162,6 +163,7 @@ describe('Message editing & KLIPY GIFs', () => {
     expect(wrapper.find('[data-confirm-delete]').exists()).toBe(false)
     expect(wrapper.emitted('delete')).toBeUndefined()
 
+    await wrapper.find('[data-more-actions]').trigger('click')
     await wrapper.find('[data-delete-message]').trigger('click')
     await wrapper.find('[data-confirm-delete]').trigger('click')
     expect(wrapper.emitted('delete')).toEqual([['m1']])

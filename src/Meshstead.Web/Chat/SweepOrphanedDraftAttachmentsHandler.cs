@@ -14,7 +14,11 @@ namespace Meshstead.Web.Chat;
 /// </summary>
 public static class SweepOrphanedDraftAttachmentsHandler
 {
-    public static async Task<OutgoingMessages> HandleAsync(SweepOrphanedDraftAttachments m, IDocumentSession session, CancellationToken ct)
+    public static async Task<OutgoingMessages> HandleAsync(
+        SweepOrphanedDraftAttachments m,
+        IDocumentSession session,
+        IArtifactFileStore files,
+        CancellationToken ct)
     {
         var cutoff = m.Occurrence - SweepOrphanedDraftAttachments.Retention;
         var threadIds = await session.Query<ChatAttachment>()
@@ -27,6 +31,21 @@ public static class SweepOrphanedDraftAttachmentsHandler
         var outgoing = new OutgoingMessages();
         foreach (var threadId in threadIds)
             outgoing.Add(new ReapOrphanedDraftAttachmentsForThread(threadId, cutoff));
+
+        // Self-heal blob folders left behind when a branch commit failed or rolled back after pre-lock cloning.
+        var candidateThreads = await files.ListOrphanCandidateThreadsAsync(cutoff, ct);
+        if (candidateThreads.Count > 0)
+        {
+            var existingIds = (await session.LoadManyAsync<ConversationThread>(ct, candidateThreads))
+                .Select(t => t.Id)
+                .ToHashSet();
+            foreach (var candidateId in candidateThreads.Distinct())
+            {
+                if (!existingIds.Contains(candidateId))
+                    outgoing.Add(new DeleteOrphanThreadBlobs(candidateId));
+            }
+        }
+
         return outgoing;
     }
 }

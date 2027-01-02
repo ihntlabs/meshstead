@@ -36,6 +36,8 @@ function methodLabel(method: string): string {
   switch (method) {
     case 'pwd':
       return 'Password'
+    case 'pwd+totp':
+      return 'Password + 2FA'
     case 'passkey':
       return 'Passkey'
     case 'oidc':

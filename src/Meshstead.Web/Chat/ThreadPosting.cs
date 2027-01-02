@@ -132,15 +132,17 @@ public static class ThreadPosting
         Guid? messageId = null,
         List<MessageAttachment>? messageAttachments = null,
         IReadOnlySet<string>? accessibleAgents = null,
-        ReasoningEffort? reasoningEffort = null)
+        ReasoningEffort? reasoningEffort = null,
+        bool? offRecord = null)
     {
         var resolvedMessageId = messageId ?? Guid.NewGuid();
         var posted = new MessagePosted(
             resolvedMessageId, threadId, room.Id, room.OrgId,
             AuthorKind.Person, caller.Id.ToString(), text,
             Scope.Room(new RoomId(room.Id)).ToString(),
-            now, null, OffRecord: thread?.OffRecord == true,
-            Attachments: messageAttachments);
+            now, null, OffRecord: offRecord ?? thread?.OffRecord == true,
+            Attachments: messageAttachments,
+            ReasoningEffort: reasoningEffort);
         target.Add(posted);
 
         var agents = room.Agents

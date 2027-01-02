@@ -16,5 +16,6 @@ public static class SweepExpiredUserSessionsHandler
         MartenOps.DeleteWhere<UserSession>(s => s.ExpiresAt <= m.Occurrence),
         MartenOps.DeleteWhere<OidcFlowState>(f => f.ExpiresAt <= m.Occurrence),
         MartenOps.DeleteWhere<OAuthConnectFlowState>(f => f.ExpiresAt <= m.Occurrence),
+        MartenOps.DeleteWhere<UserTotp>(t => !t.Enabled && (t.PendingExpiresAt == null || t.PendingExpiresAt <= m.Occurrence)),
     ];
 }

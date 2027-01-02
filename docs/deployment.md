@@ -12,7 +12,7 @@ For local or trusted-LAN quickstarts, see [`deploy/compose.quickstart.yaml`](../
 - **Sandbox tiers:**
   - **MicroVM** *(default on Linux `x86_64` when `/dev/kvm` is usable)*: `compose.microvm.yaml` runs each workspace inside a Cloud Hypervisor microVM (`Sandbox__Backend=auto`).
   - **Container** *(automatic fallback without `/dev/kvm`, or `Sandbox__Backend=container`)*: isolates workspaces inside the unprivileged `sandbox` container.
-- **Nightly backup:** `15 3 * * *  /path/to/meshstead/deploy/backup.sh >> /path/to/meshstead/backups/backup.log 2>&1`
+- **Nightly backup:** run `mkdir -p /path/to/meshstead/backups` first so log redirection works on night one, then schedule `15 3 * * *  /path/to/meshstead/deploy/backup.sh >> /path/to/meshstead/backups/backup.log 2>&1` (for quickstart installs, use `./deploy/backup.sh --quickstart`; see [Quickstart Backups & Restore](hardened-deployment.md#quickstart-backups--restore)).
 - **External reverse proxy:** If TLS terminates on an upstream proxy (such as Traefik, nginx, or Caddy on another host), set `Meshstead__Proxy__KnownProxies__0` in `deploy/.env` to the proxy's IP address so forwarded headers and per-IP password rate limits work accurately.
 
 ---
@@ -22,11 +22,12 @@ For local or trusted-LAN quickstarts, see [`deploy/compose.quickstart.yaml`](../
 Run Compose commands from `deploy/` (or pass `--project-directory deploy` so `deploy/.env` and its `COMPOSE_FILE` list are loaded). Stop and roll back on any unexpected error.
 
 1. **Pre-flight & backups:**
-   Check available disk space (`df -h`), then back up the database, Data Protection key ring, and shared artifacts:
+   Check available disk space (`df -h`), stop `core` and `sandbox` (leaving `postgres` running) so SQLite `app-dbs` and active workspaces are quiet on disk, then back up the database, Data Protection key ring, and shared artifacts:
    ```bash
+   docker compose --project-directory deploy stop core sandbox
    ./deploy/backup.sh
    ```
-   `deploy/backup.sh` writes `meshstead-<date>.dump`, `meshstead-keys-<date>.tar.gz`, and `meshstead-artifacts-<date>.tar.gz` into `backups/` (and intentionally never includes `/etc/meshstead/keys/kek`).
+   `deploy/backup.sh` writes `meshstead-<date>.dump`, `meshstead-keys-<date>.tar.gz`, and `meshstead-artifacts-<date>.tar.gz` (including published app bundles, uploaded app files, and per-app SQLite `app-dbs`) into `backups/`, and intentionally never includes `/etc/meshstead/keys/kek`. Online cron runs are MVCC-consistent for PostgreSQL and best-effort for live SQLite `app-dbs` and active workspaces.
 
 2. **Tag rollback images:**
    ```bash

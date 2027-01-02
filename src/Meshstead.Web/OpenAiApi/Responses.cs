@@ -61,11 +61,12 @@ public static class ResponsesEndpoint
         [NotBody] Person caller,
         HttpContext httpContext,
         IQuerySession session,
+        ISpendCapEnforcer spendCaps,
         CancellationToken ct)
     {
         var defaultAgent = httpContext.User.FindFirstValue(ApiKeyAuthenticationHandler.DefaultAgentClaim);
         return OpenAiTurnBridge.LoadTargetAsync(
-            session, caller, req.Model, defaultAgent, sessionKey: null, previousResponseId: req.PreviousResponseId, ct);
+            session, caller, req.Model, defaultAgent, sessionKey: null, previousResponseId: req.PreviousResponseId, spendCaps, ct);
     }
 
     public static (IResult, ValidatedPrompt?) Validate(ResponsesRequest req, [NotBody] OpenAiTurnTarget target)
@@ -156,11 +157,22 @@ public static class ResponsesEndpoint
                         return Results.Empty;
 
                     case OpenAiStreamEvent.Failed f:
-                        await OpenAiInputFormat.WriteSseEventAsync(
-                            httpContext.Response,
-                            "error",
-                            new { type = "error", message = f.UserMessage },
-                            ct);
+                        if (SpendCapMessages.IsSpendCapReason(f.Detail))
+                        {
+                            await OpenAiInputFormat.WriteSseEventAsync(
+                                httpContext.Response,
+                                "error",
+                                new { type = "insufficient_quota", code = "spend_cap_exceeded", message = f.UserMessage },
+                                ct);
+                        }
+                        else
+                        {
+                            await OpenAiInputFormat.WriteSseEventAsync(
+                                httpContext.Response,
+                                "error",
+                                new { type = "error", message = f.UserMessage },
+                                ct);
+                        }
                         return Results.Empty;
                 }
             }
@@ -168,9 +180,19 @@ public static class ResponsesEndpoint
             return Results.Empty;
         }
 
-        var (ok, text, errorMessage) = await OpenAiTurnBridge.CollectTurnAsync(sub, ct);
+        var (ok, text, errorMessage, errorDetail) = await OpenAiTurnBridge.CollectTurnAsync(sub, ct);
         if (!ok)
+        {
+            if (SpendCapMessages.IsSpendCapReason(errorDetail))
+            {
+                return OpenAiInputFormat.Error(
+                    StatusCodes.Status429TooManyRequests,
+                    errorMessage ?? SpendCapMessages.StripPrefix(errorDetail!),
+                    "insufficient_quota",
+                    "spend_cap_exceeded");
+            }
             return OpenAiInputFormat.Error(StatusCodes.Status502BadGateway, errorMessage ?? "Agent turn failed.", "server_error");
+        }
 
         return TypedResults.Json(
             BuildCompletedResponse(responseId, itemId, createdAt, target.Agent.Id, text, req.PreviousResponseId),

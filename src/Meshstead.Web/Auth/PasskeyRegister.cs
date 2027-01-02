@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Marten;
+using Meshstead.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -52,6 +53,10 @@ public static class PasskeyRegisterEndpoint
                     return (Refusals.Conflict("That email address is already in use by another member."), null);
             }
         }
+
+        var totp = await session.LoadAsync<UserTotp>(invite.Person.Id, ct);
+        if (totp is { Enabled: true })
+            return (SignIns.Problem(StatusCodes.Status403Forbidden, SignInRules.InviteRequiresTotpPasswordResetTitle), null);
 
         var attestation = await signIn.PerformPasskeyAttestationAsync(cmd.Credential.GetRawText());
         if (!attestation.Succeeded)

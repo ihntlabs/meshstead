@@ -40,7 +40,8 @@ public static class AdvisorInterjectionHelper
         string agentId,
         DoomLoopVerdict doom,
         IReadOnlyList<TurnStepRecord> stepsForCurrentProvider,
-        IReadOnlyList<TurnStepRecord> currentTurnSteps)
+        IReadOnlyList<TurnStepRecord> currentTurnSteps,
+        Guid? personId = null)
     {
         var question =
             $"The agent hit a doom-loop warning ({doom.Kind}, streak {doom.Streak}) involving `{PromptBuilder.OneLine(doom.ToolName)}`. " +
@@ -58,7 +59,8 @@ public static class AdvisorInterjectionHelper
             agentId,
             question,
             sb.ToString().TrimEnd(),
-            AdvisorLimits.PurposeInterjection);
+            AdvisorLimits.PurposeInterjection,
+            PersonId: personId);
     }
 
     public static AdvisorRequest BuildVerificationRequest(
@@ -69,7 +71,8 @@ public static class AdvisorInterjectionHelper
         IReadOnlyList<string> unverifiedPaths,
         VerificationFailure? failure,
         IReadOnlyList<string>? declaredVerifyCommands,
-        IReadOnlyList<TurnStepRecord> currentTurnSteps)
+        IReadOnlyList<TurnStepRecord> currentTurnSteps,
+        Guid? personId = null)
     {
         var reason = failure?.Summary ?? "edited workspace code/config files were not verified before finishing";
         var question =
@@ -103,7 +106,8 @@ public static class AdvisorInterjectionHelper
             agentId,
             question,
             sb.ToString().TrimEnd(),
-            AdvisorLimits.PurposeInterjection);
+            AdvisorLimits.PurposeInterjection,
+            PersonId: personId);
     }
 
     private static void AppendEditedPaths(StringBuilder sb, IReadOnlyList<TurnStepRecord> currentTurnSteps)

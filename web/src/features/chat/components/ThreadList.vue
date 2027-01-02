@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { BellOff, Hash, Pin, Plus } from '@lucide/vue'
+import { BellOff, GitBranch, Hash, Pin, Plus } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
@@ -152,6 +152,7 @@ const unhide = useMutation({
             >
               <span class="flex w-full items-center gap-1.5">
                 <span v-if="thread.hasUnread" class="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" data-unread-dot />
+                <GitBranch v-if="thread.branchedFromThreadId && !thread.isMain" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Branched thread" data-thread-branched-icon />
                 <span class="line-clamp-2 min-w-0 flex-1 text-[0.95rem] font-semibold text-foreground">{{ plainTitle(thread.title) }}</span>
                 <BellOff v-if="chat.isMuted(thread)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-icon />
               </span>

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Marten;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Microsoft.Extensions.Logging;
@@ -20,7 +21,8 @@ public sealed class DecisionClassifierService(
     ISecretProtector protector,
     IEnumerable<IKnownSecrets> secrets,
     TimeProvider clock,
-    ILogger<DecisionClassifierService> logger) : IDecisionClassifier
+    ILogger<DecisionClassifierService> logger,
+    ISpendCapEnforcer? spendCaps = null) : IDecisionClassifier
 {
     public async Task<DecisionClassifierPolicy?> GetPolicyAsync(Guid orgId, CancellationToken ct)
     {
@@ -73,6 +75,25 @@ public sealed class DecisionClassifierService(
             var refusedResult = DecisionResult.Failed(DecisionFault.KeyRefused, diagnostic: "Decision classifier credentials are unavailable.", latencyMs: sw.ElapsedMilliseconds, provider: providerLabel, model: modelLabel);
             await TryLogDecisionAsync(orgId, providerLabel, modelLabel, request.Purpose, refusedResult, sw.ElapsedMilliseconds);
             return refusedResult;
+        }
+
+        if (spendCaps is not null)
+        {
+            var capVerdict = await spendCaps.CheckAsync(
+                orgId, null, providerLabel, access.Model, ct,
+                providerKind: setting.Kind,
+                providerBaseUrl: access.BaseUrl);
+            if (capVerdict.Blocked)
+            {
+                var capResult = DecisionResult.Failed(
+                    DecisionFault.Limit,
+                    diagnostic: "Skipped: organization spend cap active.",
+                    latencyMs: sw.ElapsedMilliseconds,
+                    provider: providerLabel,
+                    model: access.Model);
+                await TryLogDecisionAsync(orgId, providerLabel, access.Model, request.Purpose, capResult, sw.ElapsedMilliseconds);
+                return capResult;
+            }
         }
 
         var provider = providers.FirstOrDefault(p => p.Handles(setting.Kind));

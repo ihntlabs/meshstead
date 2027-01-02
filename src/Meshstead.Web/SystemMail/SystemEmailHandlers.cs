@@ -139,6 +139,10 @@ public static class NotifySecurityEventHandler
         SecurityAlertKind.EmailChanged => ($"[{orgName}] Account email updated", "The email address on your account was changed."),
         SecurityAlertKind.RecoveryCompleted => ($"[{orgName}] Account recovery completed", "Your account recovery sign-in was completed."),
         SecurityAlertKind.DevicePaired => ($"[{orgName}] New personal device paired", "A new meshstead-node companion device was paired to your account. If you did not pair this device, revoke it immediately in Settings → Devices."),
+        SecurityAlertKind.TotpEnabled => ($"[{orgName}] Two-factor authentication enabled", "Two-factor authentication (TOTP) was enabled for your password sign-in."),
+        SecurityAlertKind.TotpDisabled => ($"[{orgName}] Two-factor authentication disabled", "Two-factor authentication (TOTP) was disabled on your account."),
+        SecurityAlertKind.TotpRecoveryCodesRegenerated => ($"[{orgName}] Two-factor recovery codes regenerated", "New recovery codes were generated for your account. Your previous recovery codes no longer work."),
+        SecurityAlertKind.TotpResetByAdmin => ($"[{orgName}] Two-factor authentication reset by administrator", "An administrator reset two-factor authentication on your account and signed out your active sessions."),
         _ => ($"[{orgName}] Account security update", "A security change occurred on your account."),
     };
 }

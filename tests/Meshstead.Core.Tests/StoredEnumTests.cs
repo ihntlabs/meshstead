@@ -137,6 +137,8 @@ public class StoredEnumTests
     [InlineData(FallbackReason.VerificationFailed, 7)]
     [InlineData(FallbackReason.ContextOverflow, 8)]
     [InlineData(FallbackReason.ClassifiedComplex, 9)]
+    [InlineData(FallbackReason.ManualEscalation, 10)]
+    [InlineData(FallbackReason.SpendCap, 11)]
     public void fallback_reason_numbers_never_change(FallbackReason value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
@@ -153,6 +155,7 @@ public class StoredEnumTests
     [InlineData(OrgAuditKind.ToolOutputRetentionUpdated, 20)]
     [InlineData(OrgAuditKind.PersonErased, 21)]
     [InlineData(OrgAuditKind.AuditRetentionUpdated, 22)]
+    [InlineData(OrgAuditKind.PersonTotpReset, 23)]
     public void org_audit_kind_numbers_never_change(OrgAuditKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]

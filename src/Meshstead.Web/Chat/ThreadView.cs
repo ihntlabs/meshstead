@@ -17,6 +17,9 @@ public sealed record PromptCacheEntryView(
     long? LastCacheCreationTokens = null,
     long? LastCacheReadTokens = null);
 
+/// <summary>A linked child branch created from <see cref="SourceMessageId"/> on a thread.</summary>
+public sealed record ThreadBranchView(Guid ThreadId, string Title, Guid SourceMessageId, DateTimeOffset At);
+
 /// <summary>
 /// A chat as a room's list shows it. <see cref="CanDelete"/> says whether the caller may delete it for everyone
 /// (<see cref="Lifecycle.ThreadDeleteAuthority"/>); trailing and optional, so an older client reads it as before.
@@ -27,4 +30,7 @@ public sealed record ThreadView(Guid Id, string Title, DateTimeOffset StartedAt,
     IReadOnlyList<PromptCacheEntryView>? PromptCache = null,
     Guid? ContinuedFromThreadId = null, string? ContinuedFromTitle = null,
     Guid? ContinuedToThreadId = null, string? ContinuedToTitle = null,
-    int CompactionCount = 0, DateTimeOffset? PinnedAt = null);
+    int CompactionCount = 0,
+    Guid? BranchedFromThreadId = null, string? BranchedFromTitle = null, Guid? BranchedFromMessageId = null,
+    IReadOnlyList<ThreadBranchView>? Branches = null,
+    DateTimeOffset? PinnedAt = null);

@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, BrowserProfileView, BrowserRecordingStateView, ChatFolder, ChatMessage, ChatSearchResponse, Checkpoint, CompiledBrowserSkillDraft, EgressApprovalDecision, EgressApprovalRequest, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, PutRoomWorkspaceBindingInput, ReasoningEffort, Room, RoomNotice, RoomWorkspaceBindingView, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadBrowserSessionStatusView, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, BrowserProfileView, BrowserRecordingStateView, ChatFolder, ChatMessage, ChatSearchResponse, Checkpoint, CompiledBrowserSkillDraft, EditAndResendResponse, EgressApprovalDecision, EgressApprovalRequest, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, PutRoomWorkspaceBindingInput, ReasoningEffort, RegenerateTurnResponse, Room, RoomNotice, RoomWorkspaceBindingView, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadBranchedResponse, ThreadBrowserSessionStatusView, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -273,6 +273,24 @@ export const deleteMessage = (threadId: string, messageId: string) =>
   api(`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}`, {
     method: 'DELETE',
   })
+
+export const branchThread = (threadId: string, messageId: string, title?: string) =>
+  api<ThreadBranchedResponse>(`/api/threads/${encodeURIComponent(threadId)}/branch`, {
+    method: 'POST',
+    body: title ? { messageId, title } : { messageId },
+  })
+
+export const regenerateTurn = (threadId: string, turnId: string) =>
+  api<RegenerateTurnResponse>(
+    `/api/threads/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turnId)}/regenerate`,
+    { method: 'POST' },
+  )
+
+export const editAndResendMessage = (threadId: string, messageId: string, text: string, branchTitle?: string) =>
+  api<EditAndResendResponse>(
+    `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/resend`,
+    { method: 'POST', body: branchTitle ? { text, branchTitle } : { text } },
+  )
 
 export const getGifStatus = () => api<GifStatus>('/api/gifs/status')
 

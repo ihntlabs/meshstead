@@ -280,9 +280,8 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     rememberListening(list)
   }
 
-  /** Re-reads the open room's chats (and who is listening in each). False when the read failed; nothing changes then. */
-  async function refreshListening(): Promise<boolean> {
-    const roomId = currentRoomId.value
+  /** Re-reads the room's threads (and who is listening in each) under a sequence guard. False when the read failed. */
+  async function refreshThreads(roomId = currentRoomId.value): Promise<boolean> {
     if (!roomId) return true
     const seq = ++threadsSeq
     try {
@@ -296,6 +295,11 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
       // Best-effort; the next push or reload corrects it.
       return false
     }
+  }
+
+  /** Re-reads the open room's chats (and who is listening in each). False when the read failed; nothing changes then. */
+  function refreshListening(): Promise<boolean> {
+    return refreshThreads(currentRoomId.value)
   }
 
   async function openPrivateRoom(agentId: string) {
@@ -503,6 +507,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     loadDirectory,
     readDirectory,
     openRoom,
+    refreshThreads,
     refreshListening,
     openPrivateRoom,
     openDirectRoom,

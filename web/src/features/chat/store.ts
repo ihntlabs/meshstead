@@ -39,11 +39,13 @@ import type {
   MessageEditedEvent,
   MessageReactionGroup,
   MessageReactionsChangedEvent,
+  MessageSupersededEvent,
   ReasoningEffort,
   RoomChangedEvent,
   RoomDeletedEvent,
   RunningTurn,
   SteeringNote,
+  StoppedTurnInfo,
   SubagentRunActivity,
   ThreadActivityChangedEvent,
   ThreadChangedEvent,
@@ -178,8 +180,50 @@ export const useChat = defineStore('chat', () => {
   const loadingOlder = ref(false)
   const retryingTurnIds = shallowRef<Set<string>>(new Set())
   const escalatingTurnIds = shallowRef<Set<string>>(new Set())
+  const selectedAttemptBySlot = shallowRef<Record<string, string>>({})
+  const stashedAttemptsByTurn = shallowRef<ReadonlyMap<string, ChatMessage>>(new Map())
+  const stoppedTurns = shallowRef<StoppedTurnInfo[]>([])
+  const locallyStoppedTurnIds = shallowRef<ReadonlySet<string>>(new Set())
+  const regeneratingTurnIds = shallowRef<ReadonlySet<string>>(new Set())
+  const branchingMessageIds = shallowRef<ReadonlySet<string>>(new Set())
+  const pendingFocusMessageId = ref<{ threadId: string; messageId: string } | null>(null)
+  const focusedMessageId = ref<string | null>(null)
   // A decision in flight, keyed `${turnId}:${callId}`: the card's buttons go quiet while it runs.
   const pendingApprovals = ref(new Set<string>())
+
+  function setSelectedAttempt(slotKey: string, messageId: string) {
+    if (selectedAttemptBySlot.value[slotKey] === messageId) return
+    selectedAttemptBySlot.value = { ...selectedAttemptBySlot.value, [slotKey]: messageId }
+  }
+
+  function setFocusedMessageId(messageId: string | null) {
+    focusedMessageId.value = messageId
+  }
+
+  const hiddenAttemptTurnIds = computed<ReadonlySet<string>>(() => {
+    const hidden = new Set<string>()
+    for (const m of messages.value) {
+      if (!m.attempts || m.attempts.length <= 1) continue
+      const slot = attemptSlotKey(m)
+      const chosenId = selectedAttemptBySlot.value[slot]
+      const active = (chosenId ? m.attempts.find((a) => a.messageId === chosenId) : undefined)
+        ?? m.attempts[m.attempts.length - 1]!
+      for (const a of m.attempts) {
+        if (a.turnId && a.messageId !== active.messageId && a.turnId !== active.turnId) {
+          hidden.add(a.turnId)
+        }
+      }
+    }
+    for (const stashed of stashedAttemptsByTurn.value.values()) {
+      if (stashed.turnId) hidden.add(stashed.turnId)
+      if (stashed.attempts) {
+        for (const a of stashed.attempts) {
+          if (a.turnId) hidden.add(a.turnId)
+        }
+      }
+    }
+    return hidden
+  })
 
   const currentThread = computed(() => threads.value.find((t) => t.id === currentThreadId.value) ?? null)
 
@@ -196,9 +240,15 @@ export const useChat = defineStore('chat', () => {
     const liveIds = liveTurnIds.value
     const unanchored: { turnId: string; list: TurnPart[] }[] = []
 
+    const hiddenTurns = hiddenAttemptTurnIds.value
     for (const [turnId, list] of Object.entries(parts.value)) {
-      if (!list.length) continue
-      const afterMessage = items.reduce((last, item, i) => (item.kind === 'message' && item.message.turnId === turnId ? i : last), -1)
+      if (!list.length || hiddenTurns.has(turnId)) continue
+      const afterMessage = items.reduce((last, item, i) => {
+        if (item.kind !== 'message') return last
+        if (item.message.turnId === turnId) return i
+        if (item.message.attempts?.some((a) => a.turnId === turnId)) return i
+        return last
+      }, -1)
       if (afterMessage >= 0) {
         items.splice(afterMessage + 1, 0, { kind: 'files', key: `files:${turnId}`, turnId, parts: list })
       } else if (!liveIds.has(turnId)) {
@@ -281,10 +331,16 @@ export const useChat = defineStore('chat', () => {
     const messageTurnIds = new Set<string>()
     for (const m of messages.value) {
       if (m.turnId) messageTurnIds.add(m.turnId)
+      if (m.attempts) {
+        for (const a of m.attempts) {
+          if (a.turnId) messageTurnIds.add(a.turnId)
+        }
+      }
     }
 
+    const hiddenTurns = hiddenAttemptTurnIds.value
     for (const [turnId, list] of Object.entries(parts.value)) {
-      if (!list.length || messageTurnIds.has(turnId)) continue
+      if (!list.length || messageTurnIds.has(turnId) || hiddenTurns.has(turnId)) continue
       const afterTyping = items.findIndex((item) => item.kind === 'typing' && item.turnId === turnId)
       const afterFailed = items.findIndex((item) => item.kind === 'failed' && item.turnId === turnId)
       const at = afterTyping >= 0 ? afterTyping : afterFailed
@@ -319,15 +375,141 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  function removePartsForTurns(turnIds: ReadonlySet<string>) {
+    if (!turnIds.size) return
+    let changed = false
+    const next: Record<string, TurnPart[]> = {}
+    for (const [tid, list] of Object.entries(parts.value)) {
+      if (turnIds.has(tid)) {
+        changed = true
+      } else {
+        next[tid] = list
+      }
+    }
+    if (changed) parts.value = next
+  }
+
+  function restoreStashedAttempt(turnId: string) {
+    const stashed = stashedAttemptsByTurn.value.get(turnId)
+    if (!stashed) return
+    const nextStash = new Map(stashedAttemptsByTurn.value)
+    nextStash.delete(turnId)
+    stashedAttemptsByTurn.value = nextStash
+    if (stashed.threadId !== currentThreadId.value) return
+    const alreadyPresent = messages.value.some((m) => m.messageId === stashed.messageId)
+    const replacementPosted = messages.value.some((m) => m.turnId === turnId && !m.superseded)
+    if (!alreadyPresent && !replacementPosted) {
+      // Preserve the original attempt's turnId so its TurnParts stay anchored instead of floating unanchored.
+      const restored: ChatMessage = {
+        ...stashed,
+        superseded: true,
+        attempts: stashed.attempts?.length
+          ? stashed.attempts.map((a) => (a.messageId === stashed.messageId ? { ...a, superseded: true } : a))
+          : undefined,
+      }
+      messages.value = [...messages.value, restored]
+    }
+  }
+
+  function applyMessageSuperseded(e: MessageSupersededEvent) {
+    if (e.threadId !== currentThreadId.value) return
+    if (e.kind === 'EditResend') {
+      const retiredTurnIds = new Set<string>()
+      for (const m of messages.value) {
+        if (m.messageId === e.messageId) {
+          if (m.turnId) retiredTurnIds.add(m.turnId)
+          if (m.attempts) {
+            for (const a of m.attempts) {
+              if (a.turnId) retiredTurnIds.add(a.turnId)
+            }
+          }
+        } else if (m.attempts) {
+          for (const a of m.attempts) {
+            if (a.messageId === e.messageId && a.turnId) retiredTurnIds.add(a.turnId)
+          }
+        }
+      }
+      if (stashedAttemptsByTurn.value.size > 0) {
+        const nextStash = new Map(stashedAttemptsByTurn.value)
+        let changed = false
+        for (const [tid, msg] of nextStash) {
+          if (msg.messageId === e.messageId) {
+            if (msg.turnId) retiredTurnIds.add(msg.turnId)
+            nextStash.delete(tid)
+            changed = true
+          }
+        }
+        if (changed) stashedAttemptsByTurn.value = nextStash
+      }
+      removePartsForTurns(retiredTurnIds)
+      messages.value = messages.value
+        .filter((m) => m.messageId !== e.messageId)
+        .map((m) => (m.attempts?.some((a) => a.messageId === e.messageId)
+          ? { ...m, attempts: m.attempts.filter((a) => a.messageId !== e.messageId) }
+          : m))
+      const slotEntries = Object.entries(selectedAttemptBySlot.value)
+      if (slotEntries.some(([, mid]) => mid === e.messageId)) {
+        const nextSlots: Record<string, string> = {}
+        for (const [slot, mid] of slotEntries) {
+          if (mid !== e.messageId) nextSlots[slot] = mid
+        }
+        selectedAttemptBySlot.value = nextSlots
+      }
+      return
+    }
+
+    // Regenerate: stash the superseded reply until the replacement posts, fails, or stops.
+    if (e.replacementTurnId && messages.value.some((m) => m.turnId === e.replacementTurnId && !m.superseded)) {
+      return
+    }
+    const target = messages.value.find((m) => m.messageId === e.messageId)
+    if (!target) return
+    if (e.replacementTurnId && !stashedAttemptsByTurn.value.has(e.replacementTurnId)) {
+      const nextStash = new Map(stashedAttemptsByTurn.value)
+      nextStash.set(e.replacementTurnId, target)
+      stashedAttemptsByTurn.value = nextStash
+    }
+    messages.value = messages.value.filter((m) => m.messageId !== e.messageId)
+  }
+
+  function onMessageSuperseded(e: MessageSupersededEvent) {
+    applyMessageSuperseded(e)
+  }
+
   function onMessagePosted(m: ChatMessage) {
     if (m.threadId !== currentThreadId.value) return
     if (m.turnId) {
       endedTurns.add(m.turnId)
       typing.value = typing.value.filter((t) => t.turnId !== m.turnId)
       clearTurnChecklist(m.turnId)
+      if (stashedAttemptsByTurn.value.has(m.turnId)) {
+        const nextStash = new Map(stashedAttemptsByTurn.value)
+        nextStash.delete(m.turnId)
+        stashedAttemptsByTurn.value = nextStash
+      }
       syncLiveTurnIds()
     }
-    addMessage(m)
+    if (m.authorKind === 'Agent' && stoppedTurns.value.some((s) => s.agent === m.authorId)) {
+      stoppedTurns.value = stoppedTurns.value.filter((s) => s.agent !== m.authorId)
+    }
+    if (m.authorKind === 'Agent' && m.inReplyTo) {
+      const slotMatches = (x: ChatMessage) =>
+        x.authorKind === 'Agent' && x.authorId === m.authorId && x.inReplyTo === m.inReplyTo
+      const existingIdx = messages.value.findIndex((x) => x.messageId === m.messageId || slotMatches(x))
+      if (existingIdx >= 0) {
+        const next = messages.value.filter((x, idx) => idx === existingIdx || !slotMatches(x))
+        const targetIdx = next.findIndex((x) => x.messageId === m.messageId || slotMatches(x))
+        if (targetIdx >= 0) next[targetIdx] = m
+        messages.value = next
+      } else {
+        messages.value = [...messages.value, m]
+      }
+      if (m.attempts && m.attempts.length > 1) {
+        setSelectedAttempt(attemptSlotKey(m), m.messageId)
+      }
+    } else {
+      addMessage(m)
+    }
     dir.touchThreadActivity(m.threadId, m.at, { hasUnread: false })
     if (currentRoomId.value) dir.touchRoomActivity(currentRoomId.value, m.at)
     void dir.markThreadRead(m.threadId, m.at, m.messageId)
@@ -362,22 +544,34 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  function patchMessageReactions(list: ChatMessage[], messageId: string, reactions: MessageReactionGroup[]): ChatMessage[] {
+    return list.map((m) => {
+      const nextAttempts = m.attempts?.some((a) => a.messageId === messageId)
+        ? m.attempts.map((a) => (a.messageId === messageId ? { ...a, reactions } : a))
+        : m.attempts
+      if (m.messageId === messageId) return { ...m, reactions, attempts: nextAttempts }
+      if (nextAttempts !== m.attempts) return { ...m, attempts: nextAttempts }
+      return m
+    })
+  }
+
   function onMessageReactionsChanged(e: MessageReactionsChangedEvent) {
     if (e.threadId !== currentThreadId.value) return
-    messages.value = messages.value.map((m) =>
-      m.messageId === e.messageId ? { ...m, reactions: e.reactions } : m,
-    )
+    messages.value = patchMessageReactions(messages.value, e.messageId, e.reactions)
   }
 
   async function toggleReaction(threadId: string, messageId: string, emoji: string) {
-    const target = messages.value.find((m) => m.messageId === messageId && m.threadId === threadId)
-    const previousReactions = target?.reactions ?? []
+    const owner = messages.value.find(
+      (m) => m.threadId === threadId && (m.messageId === messageId || m.attempts?.some((a) => a.messageId === messageId)),
+    )
+    const targetAttempt = owner?.attempts?.find((a) => a.messageId === messageId)
+    const previousReactions = (owner?.messageId === messageId ? owner.reactions : targetAttempt?.reactions) ?? []
     const meId = session.me?.personId
     const meName = session.me?.displayName ?? 'You'
     const existingGroup = previousReactions.find((g) => g.emoji === emoji)
     const alreadyReacted = Boolean(meId && existingGroup?.reactors.some((r) => r.kind === 'Person' && r.id === meId))
 
-    if (target && meId && threadId === currentThreadId.value) {
+    if (owner && meId && threadId === currentThreadId.value) {
       let optimistic: MessageReactionGroup[]
       if (alreadyReacted) {
         optimistic = previousReactions
@@ -396,9 +590,7 @@ export const useChat = defineStore('chat', () => {
       } else {
         optimistic = [...previousReactions, { emoji, reactors: [{ kind: 'Person', id: meId, name: meName }] }]
       }
-      messages.value = messages.value.map((m) =>
-        m.messageId === messageId ? { ...m, reactions: optimistic } : m,
-      )
+      messages.value = patchMessageReactions(messages.value, messageId, optimistic)
     }
 
     try {
@@ -406,16 +598,12 @@ export const useChat = defineStore('chat', () => {
         ? await chatApi.removeMessageReaction(threadId, messageId, emoji)
         : await chatApi.addMessageReaction(threadId, messageId, emoji)
       if (res.threadId === currentThreadId.value) {
-        messages.value = messages.value.map((m) =>
-          m.messageId === res.messageId ? { ...m, reactions: res.reactions } : m,
-        )
+        messages.value = patchMessageReactions(messages.value, res.messageId, res.reactions)
       }
       return res
     } catch (err) {
-      if (target && threadId === currentThreadId.value) {
-        messages.value = messages.value.map((m) =>
-          m.messageId === messageId ? { ...m, reactions: previousReactions } : m,
-        )
+      if (owner && threadId === currentThreadId.value) {
+        messages.value = patchMessageReactions(messages.value, messageId, previousReactions)
       }
       throw err
     }
@@ -423,6 +611,9 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnStarted(e: TurnStartedEvent) {
     if (e.threadId !== currentThreadId.value) return
+    if (stoppedTurns.value.some((s) => s.agent === e.agent)) {
+      stoppedTurns.value = stoppedTurns.value.filter((s) => s.agent !== e.agent)
+    }
     const existing = typing.value.find((t) => t.turnId === e.turnId)
     if (existing) {
       existing.queued = false
@@ -468,6 +659,22 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnCompleted(e: TurnCompletedEvent) {
     endedTurns.add(e.turnId)
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    const hadStash = stashedAttemptsByTurn.value.has(e.turnId)
+    restoreStashedAttempt(e.turnId)
+    if (locallyStoppedTurnIds.value.has(e.turnId)) {
+      const nextStopped = new Set(locallyStoppedTurnIds.value)
+      nextStopped.delete(e.turnId)
+      locallyStoppedTurnIds.value = nextStopped
+      if (bubble && !hadStash && !messages.value.some((m) => m.turnId === e.turnId)) {
+        if (!stoppedTurns.value.some((s) => s.turnId === e.turnId || s.agent === bubble.agent)) {
+          stoppedTurns.value = [
+            ...stoppedTurns.value,
+            { turnId: e.turnId, agent: bubble.agent, agentName: dir.agentName(bubble.agent) },
+          ]
+        }
+      }
+    }
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
     clearTurnChecklist(e.turnId)
     syncLiveTurnIds()
@@ -481,6 +688,13 @@ export const useChat = defineStore('chat', () => {
     startedCalls.delete(e.turnId)
     finishedCalls.delete(e.turnId)
     clearTurnChecklist(e.turnId)
+    if (locallyStoppedTurnIds.value.has(e.turnId)) {
+      const nextStopped = new Set(locallyStoppedTurnIds.value)
+      nextStopped.delete(e.turnId)
+      locallyStoppedTurnIds.value = nextStopped
+    }
+    // Restore stashed attempt BEFORE the !typing.some guard so a turn failing before turnStarted still restores the prior reply.
+    restoreStashedAttempt(e.turnId)
     if (currentThreadId.value) void reloadCheckpoints(currentThreadId.value)
     if (!typing.value.some((t) => t.turnId === e.turnId)) return
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
@@ -1013,6 +1227,9 @@ export const useChat = defineStore('chat', () => {
     const threadId = currentThreadId.value
     if (!threadId) return
     await chatApi.stopTurn(threadId, turnId)
+    if (!locallyStoppedTurnIds.value.has(turnId)) {
+      locallyStoppedTurnIds.value = new Set(locallyStoppedTurnIds.value).add(turnId)
+    }
   }
 
   async function retryTurn(turnId: string) {
@@ -1051,6 +1268,92 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  async function regenerateTurn(turnId: string) {
+    const roomId = currentRoomId.value
+    const threadId = currentThreadId.value
+    if (!threadId || regeneratingTurnIds.value.has(turnId)) return null
+    regeneratingTurnIds.value = new Set(regeneratingTurnIds.value).add(turnId)
+    try {
+      const res = await chatApi.regenerateTurn(threadId, turnId)
+      if (res.outcome === 'InPlace' && currentThreadId.value === threadId) {
+        if (failures.value.some((f) => f.turnId === turnId)) {
+          failures.value = failures.value.filter((f) => f.turnId !== turnId)
+          syncLiveTurnIds()
+        }
+        if (res.supersededMessageId) {
+          applyMessageSuperseded({
+            messageId: res.supersededMessageId,
+            threadId,
+            kind: 'Regenerate',
+            replacementTurnId: res.turnId,
+          })
+        }
+        if (stoppedTurns.value.some((s) => s.turnId === turnId)) {
+          stoppedTurns.value = stoppedTurns.value.filter((s) => s.turnId !== turnId)
+        }
+      } else if (res.outcome === 'Branched') {
+        await dir.refreshThreads(roomId)
+        if (currentRoomId.value === roomId && currentThreadId.value === threadId) {
+          await selectThread(res.threadId)
+        }
+        toast.success('Branched to a new thread')
+      }
+      return res
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Could not regenerate reply. Try again.')
+      return null
+    } finally {
+      const after = new Set(regeneratingTurnIds.value)
+      after.delete(turnId)
+      regeneratingTurnIds.value = after
+    }
+  }
+
+  async function branchThread(messageId: string, title?: string) {
+    const roomId = currentRoomId.value
+    const threadId = currentThreadId.value
+    if (!threadId || branchingMessageIds.value.has(messageId)) return null
+    branchingMessageIds.value = new Set(branchingMessageIds.value).add(messageId)
+    try {
+      const res = await chatApi.branchThread(threadId, messageId, title)
+      await dir.refreshThreads(roomId)
+      if (currentRoomId.value === roomId && currentThreadId.value === threadId) {
+        await selectThread(res.threadId)
+      }
+      toast.success('Branched to a new thread')
+      return res
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Could not branch conversation.')
+      return null
+    } finally {
+      const after = new Set(branchingMessageIds.value)
+      after.delete(messageId)
+      branchingMessageIds.value = after
+    }
+  }
+
+  async function editAndResendMessage(messageId: string, text: string, branchTitle?: string) {
+    const roomId = currentRoomId.value
+    const threadId = currentThreadId.value
+    if (!threadId) return null
+    const res = await chatApi.editAndResendMessage(threadId, messageId, text, branchTitle)
+    if (res.outcome === 'InPlace' && currentThreadId.value === threadId) {
+      for (const retiredId of res.supersededMessageIds ?? []) {
+        applyMessageSuperseded({ messageId: retiredId, threadId, kind: 'EditResend' })
+      }
+      messages.value = messages.value.map((m) =>
+        m.messageId === res.messageId ? { ...m, text: res.text, editedAt: res.editedAt } : m,
+      )
+    } else if (res.outcome === 'Branched') {
+      await dir.refreshThreads(roomId)
+      if (currentRoomId.value === roomId && currentThreadId.value === threadId) {
+        await selectThread(res.threadId)
+      }
+      toast.success('Branched to a new thread')
+    }
+    return res
+  }
+
   async function steerTurn(turnId: string, text: string) {
     const threadId = currentThreadId.value
     if (!threadId) return
@@ -1085,6 +1388,7 @@ export const useChat = defineStore('chat', () => {
         messagePosted: onMessagePosted as (p: never) => void,
         messageEdited: onMessageEdited as (p: never) => void,
         messageDeleted: onMessageDeleted as (p: never) => void,
+        messageSuperseded: onMessageSuperseded as (p: never) => void,
         messageReactionsChanged: onMessageReactionsChanged as (p: never) => void,
         turnStarted: onTurnStarted as (p: never) => void,
         turnSteered: onTurnSteered as (p: never) => void,
@@ -1152,7 +1456,14 @@ export const useChat = defineStore('chat', () => {
     void queryClient.invalidateQueries({ queryKey: keys.chat.activePreviews() })
   }
 
-  async function selectThread(threadId: string) {
+  async function selectThread(threadId: string, focusMessageId?: string | null) {
+    if (focusMessageId) {
+      if (threadId === currentThreadId.value) {
+        focusedMessageId.value = focusMessageId
+      } else {
+        pendingFocusMessageId.value = { threadId, messageId: focusMessageId }
+      }
+    }
     const selfRouter = useChat().router
     if (selfRouter && currentRoomId.value) {
       await selfRouter.push(`/rooms/${currentRoomId.value}/threads/${threadId}`)
@@ -1194,6 +1505,15 @@ export const useChat = defineStore('chat', () => {
       failures.value = []
       retryingTurnIds.value = new Set()
       escalatingTurnIds.value = new Set()
+      stoppedTurns.value = []
+      locallyStoppedTurnIds.value = new Set()
+      selectedAttemptBySlot.value = {}
+      stashedAttemptsByTurn.value = new Map()
+      regeneratingTurnIds.value = new Set()
+      branchingMessageIds.value = new Set()
+      if (pendingFocusMessageId.value?.threadId !== threadId) {
+        focusedMessageId.value = null
+      }
       syncLiveTurnIds()
       hasOlderMessages.value = false
       loadingOlder.value = false
@@ -1214,10 +1534,34 @@ export const useChat = defineStore('chat', () => {
       const rows = await chatApi.readMessages(threadId, 101)
       if (currentThreadId.value === threadId) {
         const hasMore = rows.length > 100
-        const history = hasMore ? rows.slice(1) : rows
+        const rawHistory = hasMore ? rows.slice(1) : rows
+        // Hydrate stoppedTurns directly from the fetch response (not merged messages).
+        stoppedTurns.value = rows.at(-1)?.stoppedTurns ?? []
+        const tailFallbacks = rawHistory.at(-1)?.fallbackReplies ?? []
+        const history = tailFallbacks.length ? [...rawHistory, ...tailFallbacks] : rawHistory
         hasOlderMessages.value = hasMore
         const seen = new Set(history.map((m) => m.messageId))
         messages.value = [...history, ...messages.value.filter((m) => !seen.has(m.messageId) && m.threadId === threadId)]
+        if (stashedAttemptsByTurn.value.size > 0) {
+          const nextStash = new Map(stashedAttemptsByTurn.value)
+          let changed = false
+          for (const [replacementTurnId, stashed] of nextStash) {
+            const stashedSlot = attemptSlotKey(stashed)
+            const replacementPresent = messages.value.some((m) => m.turnId === replacementTurnId && !m.superseded)
+            const activeSlotReply = messages.value.some(
+              (m) => m.authorKind === 'Agent' && !m.superseded && attemptSlotKey(m) === stashedSlot,
+            )
+            if (replacementPresent || activeSlotReply) {
+              nextStash.delete(replacementTurnId)
+              changed = true
+            }
+          }
+          if (changed) stashedAttemptsByTurn.value = nextStash
+        }
+        if (pendingFocusMessageId.value?.threadId === threadId) {
+          focusedMessageId.value = pendingFocusMessageId.value.messageId
+          pendingFocusMessageId.value = null
+        }
         const latest = messages.value[messages.value.length - 1]
         if (latest || threads.value.some((t) => t.id === threadId && t.hasUnread)) {
           void dir.markThreadRead(threadId, latest?.at ?? null, latest?.messageId ?? null)
@@ -1408,6 +1752,14 @@ export const useChat = defineStore('chat', () => {
     failures.value = []
     retryingTurnIds.value = new Set()
     escalatingTurnIds.value = new Set()
+    selectedAttemptBySlot.value = {}
+    stashedAttemptsByTurn.value = new Map()
+    stoppedTurns.value = []
+    locallyStoppedTurnIds.value = new Set()
+    regeneratingTurnIds.value = new Set()
+    branchingMessageIds.value = new Set()
+    pendingFocusMessageId.value = null
+    focusedMessageId.value = null
     syncLiveTurnIds()
     startedCalls.clear()
     finishedCalls.clear()
@@ -1468,6 +1820,14 @@ export const useChat = defineStore('chat', () => {
     loadingOlder,
     retryingTurnIds,
     escalatingTurnIds,
+    selectedAttemptBySlot,
+    stashedAttemptsByTurn,
+    stoppedTurns,
+    regeneratingTurnIds,
+    branchingMessageIds,
+    focusedMessageId,
+    setSelectedAttempt,
+    setFocusedMessageId,
     currentRoom,
     currentThread,
     activeRooms,
@@ -1483,8 +1843,12 @@ export const useChat = defineStore('chat', () => {
     onMessagePosted,
     onMessageEdited,
     editMessage,
+    editAndResendMessage,
     onMessageDeleted,
+    onMessageSuperseded,
     deleteMessage,
+    branchThread,
+    regenerateTurn,
     onMessageReactionsChanged,
     toggleReaction,
     onTurnStarted,
@@ -1605,6 +1969,10 @@ export const useChat = defineStore('chat', () => {
     steerTurn,
   }
 })
+
+export function attemptSlotKey(message: Pick<ChatMessage, 'inReplyTo' | 'authorId' | 'messageId'>): string {
+  return `${message.inReplyTo ?? message.messageId}:${message.authorId}`
+}
 
 export function titleFrom(text: string): string {
   const firstLine = text.trim().split('\n')[0] ?? ''

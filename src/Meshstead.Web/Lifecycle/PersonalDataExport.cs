@@ -117,7 +117,7 @@ public static class PersonalDataExport
 
     private static readonly string[] ExcludedSummary =
     [
-        "Passwords, passkey credentials, active sign-in sessions, invite codes, and email verification tokens",
+        "Passwords, passkey credentials, two-factor authentication secrets and recovery codes, active sign-in sessions, invite codes, and email verification tokens",
         "Personal API keys, Vault secrets, OAuth access and refresh tokens, client secrets, and sealed SecretBlob records",
         "Connected service credentials, SSH private keys, knowledge sync/webhook tokens, and paired device auth tokens",
         "Off-the-record messages and artifacts, coworkers' messages and attachments in shared rooms, messages from shared rooms you have already left, personal app SQLite databases (app-dbs/<appId>/data.db), and organization-wide shared resources",
@@ -1043,6 +1043,7 @@ public static class PersonalDataExport
                             personalArtifacts,
                             offRecordTurnIds,
                             offRecordMessageIds,
+                            thread.SupersededTurns,
                             ct);
                         foreach (var art in filteredArtifacts)
                         {

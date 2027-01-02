@@ -29,7 +29,7 @@ public static class MessageRedaction
     /// <summary>
     /// Derives the idempotent, race-safe set of event sequence numbers to mask for <paramref name="messageId"/>:
     /// <list type="bullet">
-    ///   <item>If a <see cref="MessageDeleted"/> event exists for <paramref name="messageId"/>, masks <see cref="MessagePosted"/> and every <see cref="MessageEdited"/> for that message whose <c>Text</c> is non-empty.</item>
+    ///   <item>If a <see cref="MessageDeleted"/> or <see cref="MessageSuperseded"/> (<see cref="SupersedeKind.EditResend"/>) event exists for <paramref name="messageId"/>, masks <see cref="MessagePosted"/> and every <see cref="MessageEdited"/> for that message whose <c>Text</c> is non-empty.</item>
     ///   <item>Otherwise, if one or more <see cref="MessageEdited"/> events exist for <paramref name="messageId"/>, preserves the <see cref="MessageEdited"/> with the highest <see cref="IEvent.Sequence"/> and masks <see cref="MessagePosted"/> plus all earlier <see cref="MessageEdited"/> events (<c>Sequence &lt; latestSequence</c>) whose <c>Text</c> is non-empty.</item>
     /// </list>
     /// </summary>
@@ -40,7 +40,8 @@ public static class MessageRedaction
         var isDeleted = false;
         for (var i = 0; i < streamEvents.Count; i++)
         {
-            if (streamEvents[i].Data is MessageDeleted d && d.MessageId == messageId)
+            if ((streamEvents[i].Data is MessageDeleted d && d.MessageId == messageId)
+                || (streamEvents[i].Data is MessageSuperseded { Kind: SupersedeKind.EditResend } ms && ms.MessageId == messageId))
             {
                 isDeleted = true;
                 break;

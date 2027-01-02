@@ -24,6 +24,7 @@ public static class ListThreadUiPartsEndpoint
     [WolverineGet("/api/threads/{threadId}/ui-parts")]
     public static async Task<IReadOnlyList<TurnPartView>> Get(
         Guid threadId,
+        [NotBody] ConversationThread thread,
         [NotBody] Person caller,
         IQuerySession session,
         IOrgSnapshotSource snapshots,
@@ -42,6 +43,7 @@ public static class ListThreadUiPartsEndpoint
         foreach (var e in events)
         {
             if (e.Data is not TurnPartAdded part) continue;
+            if (thread.RetiredTurns.Contains(part.TurnId)) continue;
 
             var recognized = part switch
             {

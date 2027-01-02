@@ -59,6 +59,10 @@ public static class JobRuns
         return IsSpent(job) ? $"{budget}, so it didn't run. {OnceIsDone}" : $"{budget}, so this run was skipped.";
     }
 
+    /// <summary>Why a run did not call a paid model (or stopped mid-run): a hard spend cap is active.</summary>
+    public static string OverSpendCap(Job job, string reason) =>
+        IsSpent(job) ? $"{reason} {OnceIsDone}" : $"{reason} This run was skipped.";
+
     internal static bool IsOnce(Job job) => job.Schedule.Once is not null;
 
     /// <summary>A one-shot with no next run (its time was claimed): it is never run again. One still ahead (a run now) is not spent.</summary>
@@ -190,7 +194,7 @@ public static class JobRuns
     /// arrivals: the one rule for a run's start.</para>
     /// </summary>
     public static (IEnumerable<IMartenOp>, OutgoingMessages) Start(Job job, bool jobsPaused, Person? owner, AgentDefinition? agent, Room? room,
-        IEventStream<ConversationThread>? chat, long dailyTokens, DateTimeOffset now)
+        IEventStream<ConversationThread>? chat, long dailyTokens, DateTimeOffset now, SpendCapVerdict? spendCap = null)
     {
         var run = job.Run!;
         if (Halted(job, jobsPaused, owner, agent, room) is { } halted) return halted;
@@ -231,6 +235,20 @@ public static class JobRuns
                 arrival.FromFilter, arrival.SubjectFilter, arrival.UnreadOnly, arrival.LookaheadHours,
                 arrival.LastCheckedAt, arrival.LastCursor, arrival.SeenKeys is null ? null : [.. arrival.SeenKeys],
                 Agent: job.Agent, SharedRoom: job.TargetRoomId is not null)]);
+        }
+        if (job.Instruction is not null && spendCap is { Blocked: true })
+        {
+            var before = job.Last;
+            var err = OverSpendCap(job, spendCap.UserMessage!);
+            var willPost = !(before is { Outcome: JobOutcomes.OverBudget } last
+                && last.RanAt.UtcDateTime.Date == now.UtcDateTime.Date
+                && string.Equals(last.Error, err, StringComparison.Ordinal));
+            var capThreadId = chat is { Aggregate: { Closed: false } } capChat ? capChat.Id
+                : willPost ? JobIds.BriefsThreadId(JobIds.NoticeId(run.RunId, "spend-cap"))
+                : room?.BriefsThreadId;
+            Close(job, JobOutcomes.OverBudget, ranAt: now, messageId: null, error: err, now,
+                roomId: room?.Id, threadId: capThreadId, turnId: null, tokensUsed: 0, endedAt: now);
+            return JobFailures.OverSpendCap(job, before, run.RunId, spendCap.UserMessage!, owner, agent, room, chat, [MartenOps.Update(job)], now);
         }
         var open = chat is { Aggregate: { Closed: false } } ? chat : null;
         var threadId = open?.Id ?? JobIds.BriefsThreadId(run.RunId);
@@ -334,7 +352,27 @@ public static class JobRuns
         job.TokensToday += tokensUsed;
         var ranAt = turn?.StartedAt ?? now;
         if (ending is not (JobEndings.Completed or JobEndings.Silent))
+        {
+            if (turn is { Status: TurnStatus.Failed } && SpendCapMessages.IsSpendCapReason(turn.FailureReason))
+            {
+                var before = job.Last;
+                var stripped = SpendCapMessages.StripPrefix(turn.FailureReason!);
+                var err = OverSpendCap(job, stripped);
+                var willPost = !(before is { Outcome: JobOutcomes.OverBudget } last
+                    && last.RanAt.UtcDateTime.Date == now.UtcDateTime.Date
+                    && string.Equals(last.Error, err, StringComparison.Ordinal));
+                var capRoomId = scene.Room?.Id ?? (AgentId.TryParse(job.Agent, out var capAgentId) ? job.EffectiveRoomId(capAgentId) : (Guid?)null);
+                var capOpenBriefsId = scene.Briefs is { Aggregate: { Closed: false } } cb ? cb.Id : (Guid?)null;
+                var capThreadId = turn.ThreadId != Guid.Empty ? turn.ThreadId
+                    : run.ThreadId
+                    ?? capOpenBriefsId
+                    ?? (willPost ? JobIds.BriefsThreadId(JobIds.NoticeId(runId, "spend-cap")) : scene.Room?.BriefsThreadId);
+                Close(job, JobOutcomes.OverBudget, ranAt, messageId: null, error: err, now,
+                    roomId: capRoomId, threadId: capThreadId, turnId: turn.Id, tokensUsed: tokensUsed, endedAt: now);
+                return JobFailures.OverSpendCap(job, before, runId, stripped, scene.Owner, scene.Agent, scene.Room, scene.Briefs, [], now);
+            }
             return JobFailures.Failed(job, JobFailures.NotFinished, ranAt, scene, now, tokensUsed: tokensUsed);
+        }
 
         // A one-shot on its ladder whose run did its work (a run now, which is the only way to jump a rung) is finished: the waiting rung
         // is cancelled, so it is not posted twice.

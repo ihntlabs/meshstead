@@ -37,6 +37,8 @@ services:
       Meshstead__Egress__FloorFromInterfaces: "true"
       Meshstead__Egress__HostAddresses: "${MESHSTEAD_HOST_ADDRESSES:-}"
       Meshstead__Egress__Token: "${MESHSTEAD_EGRESS_TOKEN:-}"
+      Meshstead__Backup__Days: "${MESHSTEAD_BACKUP_DAYS:-14}"
+      Meshstead__Backup__OffBox: "${MESHSTEAD_BACKUP_OFFBOX:+true}"
       ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=${MESHSTEAD_DB:-meshstead};Username=${MESHSTEAD_DB_USER:-meshstead};Password=${POSTGRES_PASSWORD:-meshstead-quickstart-postgres}"
     depends_on:
       postgres:

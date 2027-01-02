@@ -37,11 +37,21 @@ public sealed partial class MessageRecordProjection : MultiStreamProjection<Mess
                     BoardCardId = p.BoardCardId,
                     ActsFor = p.ActsFor,
                     AgentHop = p.AgentHop,
+                    ReasoningEffort = p.ReasoningEffort,
                 };
 
-            case MessageEdited ed when snapshot is not null:
+            case MessageEdited ed when snapshot is not null && snapshot.SupersededKind != SupersedeKind.EditResend:
                 snapshot.Text = ed.Text;
                 snapshot.EditedAt = ed.EditedAt;
+                return snapshot;
+
+            case MessageSuperseded s when snapshot is not null:
+                if (snapshot.SupersededKind == SupersedeKind.EditResend && s.Kind != SupersedeKind.EditResend)
+                    return snapshot;
+                snapshot.SupersededAt = s.SupersededAt;
+                snapshot.SupersededKind = s.Kind;
+                if (s.Kind == SupersedeKind.EditResend)
+                    snapshot.Text = "";
                 return snapshot;
 
             case MessageDeleted:

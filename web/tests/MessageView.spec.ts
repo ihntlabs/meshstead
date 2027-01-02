@@ -164,6 +164,7 @@ describe('MessageView', () => {
         escalationLabel: 'claude-sonnet-4-6',
       },
     })
+    await w.get('[data-more-actions]').trigger('click')
     const btn = w.get('[data-escalate-turn]')
     expect(btn.text()).toContain('Retry with claude-sonnet-4-6')
     await btn.trigger('click')
@@ -176,6 +177,7 @@ describe('MessageView', () => {
         escalating: true,
       },
     })
+    await generic.get('[data-more-actions]').trigger('click')
     expect(generic.get('[data-escalate-turn]').attributes('disabled')).toBeDefined()
     expect(generic.get('[data-escalate-turn]').text()).toContain('Retrying…')
   })

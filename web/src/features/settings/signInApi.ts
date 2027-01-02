@@ -11,6 +11,26 @@ export type MySignIn = {
   passkeyCount?: number
   canRemovePassword?: boolean
   ssoOnly?: boolean
+  totpEnabled?: boolean
+  totpRecoveryCodesRemaining?: number
+  totpEnabledAt?: string | null
+}
+
+export type TotpSetupStarted = {
+  secret: string
+  formattedSecret: string
+  otpAuthUri: string
+  expiresAt: string
+}
+
+export type TotpSetupConfirmed = {
+  recoveryCodes: string[]
+  enabledAt: string
+}
+
+export type TotpRecoveryCodesRegenerated = {
+  recoveryCodes: string[]
+  generatedAt: string
 }
 
 export type MySignInInfo = MySignIn
@@ -89,5 +109,17 @@ export async function reverifyPasskey(): Promise<void> {
   await api('/api/me/reverify/passkey', { method: 'POST', body: { credential } })
 }
 
-export const reverifyPassword = (password: string) =>
-  api('/api/me/reverify/password', { method: 'POST', body: { password } })
+export const reverifyPassword = (password: string, code?: string) =>
+  api('/api/me/reverify/password', { method: 'POST', body: code ? { password, code } : { password } })
+
+export const startTotpSetup = () =>
+  api<TotpSetupStarted>('/api/me/totp/setup', { method: 'POST' })
+
+export const confirmTotpSetup = (code: string) =>
+  api<TotpSetupConfirmed>('/api/me/totp/confirm', { method: 'POST', body: { code } })
+
+export const regenerateTotpRecoveryCodes = (code: string) =>
+  api<TotpRecoveryCodesRegenerated>('/api/me/totp/recovery-codes/regenerate', { method: 'POST', body: { code } })
+
+export const disableTotp = (code: string) =>
+  api('/api/me/totp/disable', { method: 'POST', body: { code } })
