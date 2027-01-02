@@ -147,7 +147,7 @@ public class AdminOllamaModelsTests(MeshsteadFixture f) : IAsyncLifetime
         idProblem.ShouldBeNull();
         idProvider.ShouldNotBeNull();
         idProvider.Source.ShouldBe(ProviderDirectory.FromConfig);
-        idProvider.Name.ShouldBe("ollama", StringCompareShould.IgnoreCase);
+        idProvider.Name.ShouldBe("ollama");
 
         var (netProblem, netProvider, baseUri) = await OllamaProviderAccess.ResolveNetworkEligibleAsync("ollama", adminOrgId, directory, q, protector, resolver, floor, CancellationToken.None);
         netProblem.ShouldBeNull();
@@ -656,6 +656,244 @@ public class AdminOllamaModelsTests(MeshsteadFixture f) : IAsyncLifetime
             row!.Status.ShouldBe(OllamaModelPullStatus.Failed);
             row.Error.ShouldBe("The pull timed out after 5 minutes without progress from Ollama.");
         }
+    }
+
+    [Fact]
+    public async Task handler_marks_unexpected_exception_failed_with_fixed_copy()
+    {
+        var admin = await SetupAdminAsync();
+        var adminPerson = await LoadPersonAsync(admin);
+        await SeedProviderAsync(adminPerson.OrgId, "ollama");
+
+        var pull = await SeedPullAsync(adminPerson.OrgId, admin, "ollama", "boom:latest", OllamaModelPullStatus.Queued, f.Clock.GetUtcNow());
+        var client = new ControlledOllamaClient((_, _) => throw new InvalidOperationException("super-secret-upstream-detail"));
+
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        await RunOllamaModelPullHandler.HandleAsync(
+            new RunOllamaModelPull(pull.Id),
+            store,
+            f.Host.Services.GetRequiredService<ProviderDirectory>(),
+            f.Host.Services.GetRequiredService<ISecretProtector>(),
+            client,
+            f.Host.Services.GetRequiredService<OllamaPullCancellationRegistry>(),
+            f.Host.Services.GetRequiredService<IHostResolver>(),
+            f.Host.Services.GetRequiredService<GuardFloor>(),
+            f.Host.Services.GetRequiredService<IHostApplicationLifetime>(),
+            f.Clock,
+            NullLogger<RunOllamaModelPull>.Instance,
+            CancellationToken.None);
+
+        await using var q = store.QuerySession();
+        var row = await q.LoadAsync<OllamaModelPull>(pull.Id);
+        row!.Status.ShouldBe(OllamaModelPullStatus.Failed);
+        row.Error.ShouldBe("The model pull stopped due to an unexpected internal error.");
+        row.ActiveKey.ShouldBe(OllamaModelPull.TerminalActiveKey("ollama", "boom:latest", pull.Id));
+    }
+
+    [Fact]
+    public async Task handler_marks_startup_network_ineligible_provider_failed()
+    {
+        var admin = await SetupAdminAsync();
+        var adminPerson = await LoadPersonAsync(admin);
+        await SeedProviderAsync(adminPerson.OrgId, "ollama", baseUrl: "http://metadata.google.internal/v1");
+
+        var pull = await SeedPullAsync(adminPerson.OrgId, admin, "ollama", "blocked:latest", OllamaModelPullStatus.Queued, f.Clock.GetUtcNow());
+        var client = new ControlledOllamaClient((_, _) => throw new ShouldAssertException("Must not call PullModelAsync when ineligible"));
+
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        await RunOllamaModelPullHandler.HandleAsync(
+            new RunOllamaModelPull(pull.Id),
+            store,
+            f.Host.Services.GetRequiredService<ProviderDirectory>(),
+            f.Host.Services.GetRequiredService<ISecretProtector>(),
+            client,
+            f.Host.Services.GetRequiredService<OllamaPullCancellationRegistry>(),
+            f.Host.Services.GetRequiredService<IHostResolver>(),
+            f.Host.Services.GetRequiredService<GuardFloor>(),
+            f.Host.Services.GetRequiredService<IHostApplicationLifetime>(),
+            f.Clock,
+            NullLogger<RunOllamaModelPull>.Instance,
+            CancellationToken.None);
+
+        await using var q = store.QuerySession();
+        var row = await q.LoadAsync<OllamaModelPull>(pull.Id);
+        row!.Status.ShouldBe(OllamaModelPullStatus.Failed);
+        row.Error.ShouldNotBeNullOrWhiteSpace();
+        row.ActiveKey.ShouldBe(OllamaModelPull.TerminalActiveKey("ollama", "blocked:latest", pull.Id));
+    }
+
+    [Fact]
+    public async Task handler_persists_succeeded_bytes_and_failed_rescrubbed_error()
+    {
+        var admin = await SetupAdminAsync();
+        var adminPerson = await LoadPersonAsync(admin);
+        var protector = f.Host.Services.GetRequiredService<ISecretProtector>();
+        const string secretKey = "sk-ollama-secret-123456";
+        await SeedProviderAsync(adminPerson.OrgId, "ollama", protectedKey: protector.Protect(secretKey));
+
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        var directory = f.Host.Services.GetRequiredService<ProviderDirectory>();
+        var cancellations = f.Host.Services.GetRequiredService<OllamaPullCancellationRegistry>();
+        var resolver = f.Host.Services.GetRequiredService<IHostResolver>();
+        var floor = f.Host.Services.GetRequiredService<GuardFloor>();
+        var lifetime = f.Host.Services.GetRequiredService<IHostApplicationLifetime>();
+
+        // Succeeded sets Percent=100, CompletedBytes=TotalBytes, and terminal ActiveKey.
+        var okPull = await SeedPullAsync(adminPerson.OrgId, admin, "ollama", "ok-model:latest", OllamaModelPullStatus.Queued, f.Clock.GetUtcNow());
+        var okClient = new ControlledOllamaClient(async (onProgress, ct) =>
+        {
+            await onProgress(new OllamaPullProgressUpdate("downloading sha256:aaa", "sha256:aaa", 750, 1000, 75), ct);
+            return new OllamaPullResult(true);
+        });
+
+        await RunOllamaModelPullHandler.HandleAsync(
+            new RunOllamaModelPull(okPull.Id),
+            store, directory, protector, okClient, cancellations, resolver, floor, lifetime, f.Clock,
+            NullLogger<RunOllamaModelPull>.Instance, CancellationToken.None);
+
+        await using (var q = store.QuerySession())
+        {
+            var row = await q.LoadAsync<OllamaModelPull>(okPull.Id);
+            row!.Status.ShouldBe(OllamaModelPullStatus.Succeeded);
+            row.Percent.ShouldBe(100);
+            row.TotalBytes.ShouldBe(1000);
+            row.CompletedBytes.ShouldBe(1000);
+            row.ActiveKey.ShouldBe(OllamaModelPull.TerminalActiveKey("ollama", "ok-model:latest", okPull.Id));
+        }
+
+        // Failed re-scrubs result.Error with provider.ApiKey.
+        var failPull = await SeedPullAsync(adminPerson.OrgId, admin, "ollama", "fail-model:latest", OllamaModelPullStatus.Queued, f.Clock.GetUtcNow());
+        var failClient = new ControlledOllamaClient((_, _) =>
+            Task.FromResult(new OllamaPullResult(false, $"upstream rejected key {secretKey}")));
+
+        await RunOllamaModelPullHandler.HandleAsync(
+            new RunOllamaModelPull(failPull.Id),
+            store, directory, protector, failClient, cancellations, resolver, floor, lifetime, f.Clock,
+            NullLogger<RunOllamaModelPull>.Instance, CancellationToken.None);
+
+        await using (var q = store.QuerySession())
+        {
+            var row = await q.LoadAsync<OllamaModelPull>(failPull.Id);
+            row!.Status.ShouldBe(OllamaModelPullStatus.Failed);
+            row.Error.ShouldNotBeNull();
+            row.Error.ShouldNotContain(secretKey);
+            row.Error.ShouldContain("[key]");
+            row.ActiveKey.ShouldBe(OllamaModelPull.TerminalActiveKey("ollama", "fail-model:latest", failPull.Id));
+        }
+    }
+
+    [Fact]
+    public async Task http_cancel_queued_pull_before_handler_starts_prevents_execution()
+    {
+        var admin = await SetupAdminAsync();
+        var adminPerson = await LoadPersonAsync(admin);
+        await SeedProviderAsync(adminPerson.OrgId, "ollama");
+
+        var queued = await SeedPullAsync(adminPerson.OrgId, admin, "ollama", "queued-cancel:latest", OllamaModelPullStatus.Queued, f.Clock.GetUtcNow());
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Delete.Url($"/api/admin/providers/ollama/ollama/pulls/{queued.Id}");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var client = new ControlledOllamaClient((_, _) => throw new ShouldAssertException("Must not start cancelled pull"));
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        await RunOllamaModelPullHandler.HandleAsync(
+            new RunOllamaModelPull(queued.Id),
+            store,
+            f.Host.Services.GetRequiredService<ProviderDirectory>(),
+            f.Host.Services.GetRequiredService<ISecretProtector>(),
+            client,
+            f.Host.Services.GetRequiredService<OllamaPullCancellationRegistry>(),
+            f.Host.Services.GetRequiredService<IHostResolver>(),
+            f.Host.Services.GetRequiredService<GuardFloor>(),
+            f.Host.Services.GetRequiredService<IHostApplicationLifetime>(),
+            f.Clock,
+            NullLogger<RunOllamaModelPull>.Instance,
+            CancellationToken.None);
+
+        await using var q = store.QuerySession();
+        var row = await q.LoadAsync<OllamaModelPull>(queued.Id);
+        row!.Status.ShouldBe(OllamaModelPullStatus.Cancelled);
+
+        var audits = await q.Query<OrgAudit>()
+            .Where(a => a.OrgId == adminPerson.OrgId && a.Kind == OrgAuditKind.OllamaModelPullCancelled)
+            .ToListAsync();
+        audits.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task configured_provider_casing_is_consistent_across_start_list_and_delete()
+    {
+        var admin = await SetupAdminAsync();
+        var adminPerson = await LoadPersonAsync(admin);
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        var protector = f.Host.Services.GetRequiredService<ISecretProtector>();
+        var resolver = f.Host.Services.GetRequiredService<IHostResolver>();
+        var floor = f.Host.Services.GetRequiredService<GuardFloor>();
+        var directory = new ProviderDirectory(
+            new Dictionary<string, ProviderSettings>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Ollama"] = new(ProviderKinds.OpenAiCompatible, "http://localhost:11434/v1", null),
+            },
+            store,
+            protector);
+
+        // Start with mixed-case route "Ollama".
+        await using (var startSession = store.LightweightSession())
+        {
+            var startLoad = await StartOllamaModelPullEndpoint.LoadAsync(
+                "Ollama",
+                new StartOllamaModelPullRequest("llama3.2"),
+                adminPerson,
+                startSession,
+                directory,
+                protector,
+                resolver,
+                floor,
+                f.Clock,
+                CancellationToken.None);
+            startLoad.Problem.ShouldBeNull();
+            var (accepted, ops, _) = StartOllamaModelPullEndpoint.Post(new StartOllamaModelPullRequest("llama3.2"), startLoad, adminPerson, f.Clock);
+            accepted.Provider.ShouldBe("ollama");
+            foreach (var op in ops)
+                op.Execute(startSession);
+            await startSession.SaveChangesAsync();
+        }
+
+        // List with lowercase route "ollama" finds the pull.
+        await using (var querySession = store.QuerySession())
+        {
+            var listLoad = await ListOllamaModelPullsEndpoint.LoadAsync(
+                "ollama",
+                adminPerson,
+                querySession,
+                directory,
+                protector,
+                CancellationToken.None);
+            listLoad.Problem.ShouldBeNull();
+            var views = ListOllamaModelPullsEndpoint.Get(listLoad);
+            views.Count.ShouldBe(1);
+            views[0].Provider.ShouldBe("ollama");
+        }
+
+        // Delete with lowercase route "ollama" sees the active pull and refuses with 409.
+        var (deleteProblem, deleteReady) = await DeleteOllamaModelEndpoint.LoadAsync(
+            "ollama",
+            "llama3.2:latest",
+            adminPerson,
+            store,
+            directory,
+            protector,
+            f.Host.Services.GetRequiredService<IOllamaAdminClient>(),
+            resolver,
+            floor,
+            f.Clock,
+            CancellationToken.None);
+        deleteReady.ShouldBeNull();
+        deleteProblem.Status.ShouldBe(409);
     }
 
     private async Task WaitForPullsToSettleAsync(Guid orgId)

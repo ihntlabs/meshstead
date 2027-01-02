@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
 using Meshstead.Providers;
+using Meshstead.Web.Admin.Ollama;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -40,16 +41,23 @@ public static class DeleteProviderEndpoint
         // Under the org lock, with a linked account's tokens in the same commit. The session it held is revoked only once that
         // commit is in, so a failed commit never leaves a removed-looking provider whose account still works, or the reverse.
         var revocation = await accounts.DeleteAsync(session, caller.OrgId, name, ct);
-        var activePulls = await session.Query<OllamaModelPull>()
+        var activePullIds = await session.Query<OllamaModelPull>()
             .Where(p => p.OrgId == existing!.OrgId
                 && p.ProviderName == existing.Id
                 && (p.Status == OllamaModelPullStatus.Queued || p.Status == OllamaModelPullStatus.Running))
+            .Select(p => p.Id)
             .ToListAsync(ct);
-        if (activePulls.Count > 0)
+        if (activePullIds.Count > 0)
         {
             var now = clock.GetUtcNow();
-            foreach (var pull in activePulls)
+            foreach (var pullId in activePullIds.Order())
             {
+                // accounts.DeleteAsync already began session's transaction; acquire pull locks in ascending ID order.
+                await OllamaProviderAccess.AcquirePullLockAsync(session, pullId, ct);
+                var pull = await session.LoadAsync<OllamaModelPull>(pullId, ct);
+                if (pull is not { IsActive: true })
+                    continue;
+
                 pull.Status = OllamaModelPullStatus.Cancelled;
                 pull.Phase = "Cancelled";
                 pull.Error = null;

@@ -19,7 +19,7 @@ public static class DeleteOllamaModelEndpoint
         string name,
         string? model,
         [NotBody] Person caller,
-        IDocumentSession session,
+        IDocumentStore store,
         ProviderDirectory directory,
         ISecretProtector protector,
         IOllamaAdminClient ollama,
@@ -28,32 +28,44 @@ public static class DeleteOllamaModelEndpoint
         TimeProvider clock,
         CancellationToken ct)
     {
-        var (problem, provider, ollamaBaseUri) = await OllamaProviderAccess.ResolveNetworkEligibleAsync(
-            name,
-            caller.OrgId,
-            directory,
-            session,
-            protector,
-            resolver,
-            floor,
-            ct);
-        if (problem is not null)
-            return (problem, null);
+        // Short-lived session for provider resolution and locked active-pull check.
+        // Disposed before calling upstream DELETE /api/delete so no DB transaction or advisory lock
+        // is held across the 30-second external HTTP request.
+        OllamaProviderTarget? provider;
+        Uri? ollamaBaseUri;
+        string submittedModel;
+        string canonicalModel;
+        await using (var checkSession = store.LightweightSession())
+        {
+            ProblemDetails? problem;
+            (problem, provider, ollamaBaseUri) = await OllamaProviderAccess.ResolveNetworkEligibleAsync(
+                name,
+                caller.OrgId,
+                directory,
+                checkSession,
+                protector,
+                resolver,
+                floor,
+                ct);
+            if (problem is not null)
+                return (problem, null);
 
-        if (!OllamaModelName.TryParse(model, out var submittedModel, out var canonicalModel, out var modelError))
-            return (Refusals.BadRequest(modelError!), null);
+            if (!OllamaModelName.TryParse(model, out submittedModel, out canonicalModel, out var modelError))
+                return (Refusals.BadRequest(modelError!), null);
 
-        await OllamaProviderAccess.LockOrgAsync(session, caller.OrgId, ct);
+            await OllamaProviderAccess.LockOrgAsync(checkSession, caller.OrgId, ct);
 
-        var staleCutoff = clock.GetUtcNow() - OllamaModelPull.StaleActiveCutoff;
-        var active = await session.Query<OllamaModelPull>()
-            .Where(p => p.OrgId == caller.OrgId
-                && p.ProviderName == provider!.Name
-                && (p.Status == OllamaModelPullStatus.Queued || p.Status == OllamaModelPullStatus.Running))
-            .ToListAsync(ct);
+            var staleCutoff = clock.GetUtcNow() - OllamaModelPull.StaleActiveCutoff;
+            var targetName = provider!.Name;
+            var active = await checkSession.Query<OllamaModelPull>()
+                .Where(p => p.OrgId == caller.OrgId
+                    && p.ProviderName.Equals(targetName, StringComparison.OrdinalIgnoreCase)
+                    && (p.Status == OllamaModelPullStatus.Queued || p.Status == OllamaModelPullStatus.Running))
+                .ToListAsync(ct);
 
-        if (active.Any(p => p.UpdatedAt > staleCutoff && OllamaModelName.Equivalent(p.ModelName, canonicalModel)))
-            return (Refusals.Conflict($"Cancel the active pull for '{canonicalModel}' before removing it."), null);
+            if (active.Any(p => p.UpdatedAt > staleCutoff && OllamaModelName.Equivalent(p.ModelName, canonicalModel)))
+                return (Refusals.Conflict($"Cancel the active pull for '{canonicalModel}' before removing it."), null);
+        }
 
         // External call in LoadAsync so Delete remains a pure synchronous storage action.
         // Non-transactional boundary: upstream delete commits before local OrgAudit insert.

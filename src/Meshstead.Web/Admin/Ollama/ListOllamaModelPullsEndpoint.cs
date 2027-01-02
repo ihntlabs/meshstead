@@ -33,8 +33,9 @@ public static class ListOllamaModelPullsEndpoint
         if (problem is not null)
             return new ListOllamaModelPullsLoad(problem, []);
 
+        var targetName = provider!.Name;
         var pulls = await session.Query<OllamaModelPull>()
-            .Where(p => p.OrgId == caller.OrgId && p.ProviderName == provider!.Name)
+            .Where(p => p.OrgId == caller.OrgId && p.ProviderName.Equals(targetName, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(p => p.UpdatedAt)
             .Take(50)
             .ToListAsync(ct);

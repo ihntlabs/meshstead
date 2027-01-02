@@ -17,6 +17,7 @@ public static class RunOllamaModelPullHandler
     private static readonly TimeSpan ProgressThrottle = TimeSpan.FromMilliseconds(750);
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan DbCommitTimeout = TimeSpan.FromSeconds(15);
+    private const int MaxConsecutiveProgressErrors = 5;
 
     private sealed record PullSnapshot(Guid Id, Guid OrgId, string ProviderName, string ModelName);
 
@@ -69,7 +70,7 @@ public static class RunOllamaModelPullHandler
 
             if (problem is not null)
             {
-                var reason = OllamaTextSanitizer.ScrubAndSanitizeError(problem.Title, provider?.ApiKey);
+                var reason = OllamaTextSanitizer.ScrubAndSanitizeError(problem.Title, apiKey: null);
                 if (string.IsNullOrWhiteSpace(reason))
                     reason = "This provider is no longer eligible for Ollama model pulls.";
 
@@ -94,6 +95,7 @@ public static class RunOllamaModelPullHandler
 
             var lastWrite = clock.GetUtcNow();
             var lastPhase = "Connecting to Ollama";
+            var consecutiveProgressErrors = 0;
 
             OllamaPullResult result;
             try
@@ -116,15 +118,31 @@ public static class RunOllamaModelPullHandler
                         if (!phaseChanged && elapsed < ProgressThrottle && elapsed < HeartbeatInterval)
                             return;
 
-                        var keptActive = await TryUpdateProgressAsync(store, snapshot.Id, update, now);
-                        if (!keptActive)
+                        try
                         {
-                            userCancelCts.Cancel();
-                            return;
-                        }
+                            var keptActive = await TryUpdateProgressAsync(store, snapshot.Id, update, now);
+                            consecutiveProgressErrors = 0;
+                            if (!keptActive)
+                            {
+                                userCancelCts.Cancel();
+                                return;
+                            }
 
-                        lastWrite = now;
-                        lastPhase = update.Phase;
+                            lastWrite = now;
+                            lastPhase = update.Phase;
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            consecutiveProgressErrors++;
+                            logger.LogWarning(
+                                "Transient progress write error {Attempt}/{Max} for Ollama model pull {PullId}: {ExceptionType}.",
+                                consecutiveProgressErrors,
+                                MaxConsecutiveProgressErrors,
+                                snapshot.Id,
+                                ex.GetType().Name);
+                            if (consecutiveProgressErrors >= MaxConsecutiveProgressErrors)
+                                throw;
+                        }
                     },
                     linkedStreamCts.Token);
             }
@@ -219,7 +237,9 @@ public static class RunOllamaModelPullHandler
             {
                 var error = string.IsNullOrWhiteSpace(result.Error)
                     ? "Ollama could not complete the model pull."
-                    : result.Error;
+                    : OllamaTextSanitizer.ScrubAndSanitizeError(result.Error, provider.ApiKey);
+                if (string.IsNullOrWhiteSpace(error))
+                    error = "Ollama could not complete the model pull.";
                 await MarkTerminalIfActiveAsync(
                     store,
                     snapshot.Id,
@@ -234,6 +254,18 @@ public static class RunOllamaModelPullHandler
         {
             // Never swallow graceful shutdown cancellations; let Wolverine leave the envelope unacknowledged.
             throw;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !userCancelCts.IsCancellationRequested)
+        {
+            // Covers step-timeout cancellations occurring during pre-stream setup (BeginPullAsync / ResolveNetworkEligibleAsync).
+            await MarkTerminalIfActiveAsync(
+                store,
+                msg.PullId,
+                OllamaModelPullStatus.Failed,
+                "Failed",
+                "The model pull exceeded the 2-hour time limit.",
+                completeBytes: false,
+                clock);
         }
         catch (Exception ex)
         {

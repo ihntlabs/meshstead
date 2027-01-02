@@ -36,13 +36,16 @@ public static class OllamaProviderAccess
             $"ollama-pulls-org:{orgId}");
     }
 
-    public static async Task LockPullAsync(IDocumentSession session, Guid pullId, CancellationToken ct)
-    {
-        await session.BeginTransactionAsync(ct);
-        await session.QueryAsync<bool>(
+    public static Task AcquirePullLockAsync(IDocumentSession session, Guid pullId, CancellationToken ct) =>
+        session.QueryAsync<bool>(
             "select true from (select pg_advisory_xact_lock(hashtext(?))) as l",
             ct,
             $"ollama-pull:{pullId}");
+
+    public static async Task LockPullAsync(IDocumentSession session, Guid pullId, CancellationToken ct)
+    {
+        await session.BeginTransactionAsync(ct);
+        await AcquirePullLockAsync(session, pullId, ct);
     }
 
     public static async Task<(ProblemDetails? Problem, OllamaProviderTarget? Provider)> ResolveIdentityAsync(
@@ -71,7 +74,7 @@ public static class OllamaProviderAccess
             return (
                 null,
                 new OllamaProviderTarget(
-                    configured.Name,
+                    configured.Name.ToLowerInvariant(),
                     configured.Kind,
                     configured.BaseUrl,
                     configured.ApiKey,
